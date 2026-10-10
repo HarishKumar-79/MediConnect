@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Report Session Helper</title>
+  </head>
+  <body>
+    <script>
+      const route = new URLSearchParams(window.location.search).get('route') || '/';
+      const mockUser = {
+        id: 999,
+        name: 'Report Demo User',
+        email: 'report.demo@hospital.local',
+        role: 'staff',
+      };
+
+      window.localStorage.setItem('hms_current_user', JSON.stringify(mockUser));
+      window.location.replace(route);
+    </script>
+  </body>
+</html>

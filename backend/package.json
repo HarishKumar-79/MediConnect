@@ -1,0 +1,32 @@
+{
+  "name": "hospital-management-backend",
+  "version": "1.0.0",
+  "description": "Hospital Management System Backend API",
+  "main": "src/server.js",
+  "scripts": {
+    "db:setup": "node scripts/run-sql.js src/config/schema.sql",
+    "db:seed": "node scripts/run-sql.js src/config/sample-data.sql",
+    "db:rbac": "node scripts/run-sql.js src/config/rbac-migration.sql",
+    "db:user-portal": "node scripts/run-sql.js src/config/user-portal-migration.sql",
+    "admin:create": "node scripts/create-admin.js",
+    "doctor:create-login": "node scripts/create-doctor-login.js",
+    "db:reset": "npm run db:setup && npm run db:seed",
+    "start": "node src/server.js",
+    "dev": "nodemon src/server.js"
+  },
+  "dependencies": {
+    "bcryptjs": "^2.4.3",
+    "cookie-parser": "^1.4.6",
+    "cors": "^2.8.5",
+    "dotenv": "^16.6.1",
+    "express": "^4.18.2",
+    "express-rate-limit": "^7.4.1",
+    "helmet": "^7.1.0",
+    "jsonwebtoken": "^9.0.2",
+    "multer": "^1.4.5-lts.1",
+    "mysql2": "^3.20.0"
+  },
+  "devDependencies": {
+    "nodemon": "^2.0.22"
+  }
+}

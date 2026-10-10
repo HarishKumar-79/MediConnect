@@ -1,0 +1,581 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Hospital Management System Report</title>
+  <style>
+    @page {
+      size: A4;
+      margin: 18mm;
+    }
+
+    :root {
+      --primary: #0a3d62;
+      --accent: #00b4d8;
+      --ink: #1f2937;
+      --muted: #5b6777;
+      --line: #d7e3ef;
+      --panel: #f7fbfe;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    body {
+      margin: 0;
+      font-family: "Segoe UI", Arial, sans-serif;
+      color: var(--ink);
+      line-height: 1.55;
+      background: white;
+    }
+
+    h1, h2, h3, h4 {
+      color: var(--primary);
+      margin-top: 0;
+    }
+
+    p {
+      margin: 0 0 12px;
+      text-align: justify;
+    }
+
+    .page-break {
+      page-break-before: always;
+    }
+
+    .title-page {
+      min-height: 250mm;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      align-items: center;
+      text-align: center;
+      border: 3px solid var(--primary);
+      padding: 28mm 18mm;
+      background: linear-gradient(180deg, #f7fbfe 0%, #ffffff 100%);
+    }
+
+    .title-page h1 {
+      font-size: 30px;
+      margin-bottom: 10px;
+      letter-spacing: 0.02em;
+    }
+
+    .title-page h2 {
+      font-size: 18px;
+      font-weight: 600;
+      margin-bottom: 34px;
+      color: #184d77;
+    }
+
+    .title-meta {
+      width: 100%;
+      max-width: 650px;
+      border-collapse: collapse;
+      margin-top: 18px;
+    }
+
+    .title-meta td {
+      border: 1px solid var(--line);
+      padding: 12px 14px;
+      text-align: left;
+    }
+
+    .toc, .section {
+      page-break-before: always;
+    }
+
+    .toc ul {
+      padding-left: 22px;
+    }
+
+    .toc li {
+      margin: 10px 0;
+    }
+
+    .section-header {
+      border-bottom: 2px solid var(--primary);
+      padding-bottom: 8px;
+      margin-bottom: 16px;
+    }
+
+    .info-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 16px;
+      margin: 12px 0 18px;
+    }
+
+    .card {
+      border: 1px solid var(--line);
+      background: var(--panel);
+      padding: 14px 16px;
+      border-radius: 10px;
+    }
+
+    .card h4 {
+      margin-bottom: 8px;
+      font-size: 16px;
+    }
+
+    .list {
+      margin: 0 0 12px 18px;
+      padding: 0;
+    }
+
+    .list li {
+      margin-bottom: 8px;
+    }
+
+    .module-table,
+    .db-table {
+      width: 100%;
+      border-collapse: collapse;
+      margin: 14px 0 18px;
+      font-size: 14px;
+    }
+
+    .module-table th,
+    .module-table td,
+    .db-table th,
+    .db-table td {
+      border: 1px solid var(--line);
+      padding: 10px 12px;
+      vertical-align: top;
+    }
+
+    .module-table th,
+    .db-table th {
+      background: #eef6fb;
+      color: var(--primary);
+      text-align: left;
+    }
+
+    .figure {
+      border: 2px dashed #9ab4c9;
+      border-radius: 14px;
+      min-height: 300px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+      color: var(--muted);
+      background: linear-gradient(180deg, #fafcfe 0%, #f2f8fc 100%);
+      font-size: 16px;
+      padding: 18px;
+      margin: 14px 0 10px;
+    }
+
+    .caption {
+      font-size: 13px;
+      color: var(--muted);
+      margin-bottom: 16px;
+    }
+
+    pre {
+      white-space: pre-wrap;
+      word-break: break-word;
+      background: #0f172a;
+      color: #e5eef7;
+      padding: 14px 16px;
+      border-radius: 10px;
+      overflow: hidden;
+      font-size: 12.5px;
+      line-height: 1.45;
+      margin: 12px 0 18px;
+    }
+
+    .architecture {
+      border: 1px solid var(--line);
+      background: white;
+      border-radius: 12px;
+      padding: 18px;
+      margin: 16px 0 18px;
+    }
+
+    .flow {
+      display: grid;
+      gap: 12px;
+    }
+
+    .flow-box {
+      border: 1px solid var(--line);
+      background: var(--panel);
+      padding: 12px 14px;
+      border-radius: 10px;
+    }
+
+    .footer-note {
+      margin-top: 22px;
+      padding: 12px 14px;
+      border-left: 4px solid var(--accent);
+      background: #f4fbfd;
+    }
+  </style>
+</head>
+<body>
+  <section class="title-page">
+    <h1>Hospital Management System</h1>
+    <h2>Project Report</h2>
+    <table class="title-meta">
+      <tr><td><strong>Prepared For</strong></td><td>Academic Project / Case Study Submission</td></tr>
+      <tr><td><strong>Project Type</strong></td><td>Full Stack Web Application using React, Node.js, Express, and MySQL</td></tr>
+      <tr><td><strong>Report Date</strong></td><td>April 9, 2026</td></tr>
+      <tr><td><strong>Project Scope</strong></td><td>Patient, Doctor, Department, Appointment, Billing, and Authentication Management</td></tr>
+      <tr><td><strong>Prepared From Workspace</strong></td><td>Hospital Management System Project Folder</td></tr>
+    </table>
+  </section>
+
+  <section class="toc">
+    <div class="section-header">
+      <h1>Table of Contents</h1>
+    </div>
+    <ul>
+      <li>1. Title Page</li>
+      <li>2. Problem Statement</li>
+      <li>3. Objectives</li>
+      <li>4. System Design (Modules)</li>
+      <li>5. Screenshots of Application</li>
+      <li>6. Source Code (Important Parts)</li>
+      <li>7. Database Design (Tables)</li>
+      <li>8. Conclusion</li>
+    </ul>
+    <div class="footer-note">
+      This report is structured in printable HTML format so it can be opened in a browser and exported to PDF.
+      The content volume and layout are intended to cover approximately 15 to 20 A4 pages when printed.
+    </div>
+  </section>
+
+  <section class="section">
+    <div class="section-header">
+      <h1>2. Problem Statement</h1>
+    </div>
+    <p>
+      A hospital handles a large number of day-to-day operations, including patient registration, department
+      administration, doctor assignments, appointment scheduling, billing, and user login management. When
+      these tasks are performed manually or through scattered files and disconnected tools, the result is slow
+      service delivery, higher error rates, poor coordination among departments, and difficulty in generating
+      timely information for decision making.
+    </p>
+    <p>
+      In a traditional manual setup, the receptionist may record patient details in a register, doctors may
+      be tracked in separate spreadsheets, appointments may be managed informally, and billing information may
+      not be linked clearly to the patient and consultation history. Such fragmentation creates several issues:
+      repeated data entry, missing records, unclear responsibility, billing inconsistencies, and poor
+      traceability of who handled which operation. It also becomes difficult to maintain unique identifiers for
+      departments, doctors, and transactions.
+    </p>
+    <p>
+      The Hospital Management System was therefore designed as a centralized full stack application that stores
+      all critical operational data in a relational database and exposes it through a user-friendly web
+      interface. The system provides a structured workflow for authentication, patient management, doctor and
+      department tracking, appointment booking, and billing. The updated system also generates unique codes such
+      as department ID, incharge ID, doctor ID, and transaction ID automatically, ensuring consistency and
+      database integrity.
+    </p>
+    <div class="info-grid">
+      <div class="card">
+        <h4>Operational Issues Addressed</h4>
+        <ul class="list">
+          <li>Manual duplication of patient and doctor data</li>
+          <li>Lack of consistent unique identifiers</li>
+          <li>Difficulty tracking appointments and billing together</li>
+          <li>No integrated authentication for system users</li>
+        </ul>
+      </div>
+      <div class="card">
+        <h4>Expected Benefits</h4>
+        <ul class="list">
+          <li>Faster data entry and search</li>
+          <li>Clear module separation for hospital activities</li>
+          <li>Reliable MySQL-backed storage and relationships</li>
+          <li>Improved reporting and maintainability</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <section class="section">
+    <div class="section-header">
+      <h1>3. Objectives</h1>
+    </div>
+    <p>The major objectives of this project are listed below.</p>
+    <ul class="list">
+      <li>To build a centralized hospital management solution that combines patient, doctor, department, appointment, billing, and login modules in a single system.</li>
+      <li>To store all operational data in MySQL and use proper relational design for consistency and accuracy.</li>
+      <li>To provide a clean React-based interface for administrative users to manage daily hospital records.</li>
+      <li>To develop REST APIs using Node.js and Express for all major entities in the system.</li>
+      <li>To generate unique identifiers automatically for departments, incharge records, doctors, and billing transactions.</li>
+      <li>To reduce manual paperwork and improve speed, reliability, and traceability of hospital operations.</li>
+      <li>To provide a maintainable architecture so that future modules such as pharmacy, laboratory, or reports can be added later.</li>
+      <li>To prepare the application in a form suitable for project submission, demonstration, and documentation.</li>
+    </ul>
+    <p>
+      In short, the objective is not only to create a functional application but also to demonstrate correct
+      full stack engineering practice: frontend and backend integration, relational database design, validation,
+      route organization, modular architecture, and real-world workflow modeling.
+    </p>
+  </section>
+
+  <section class="section">
+    <div class="section-header">
+      <h1>4. System Design (Modules)</h1>
+    </div>
+    <p>
+      The application follows a layered client-server design. The React frontend handles user interaction and
+      page rendering. The Express backend provides REST APIs and validation logic. MySQL stores all persistent
+      business data. This division of responsibility improves maintainability and makes testing easier.
+    </p>
+    <div class="architecture">
+      <div class="flow">
+        <div class="flow-box"><strong>Presentation Layer:</strong> React pages for Login, Register, Dashboard, Patients, Doctors, Departments, Appointments, and Billing.</div>
+        <div class="flow-box"><strong>Application Layer:</strong> Express routes and controllers implementing CRUD operations, validation rules, and generated code assignment.</div>
+        <div class="flow-box"><strong>Data Layer:</strong> MySQL database containing users, patients, doctors, departments, appointments, and billing tables.</div>
+      </div>
+    </div>
+
+    <table class="module-table">
+      <tr>
+        <th>Module</th>
+        <th>Description</th>
+        <th>Main Output</th>
+      </tr>
+      <tr>
+        <td>Authentication</td>
+        <td>Provides register and login pages. User account data is stored in the MySQL <code>users</code> table. Passwords are stored using secure hashing.</td>
+        <td>User session access to the dashboard</td>
+      </tr>
+      <tr>
+        <td>Dashboard</td>
+        <td>Displays summary cards such as total patients, total doctors, appointments, and revenue collected. It also highlights recent appointments.</td>
+        <td>High-level overview of hospital activity</td>
+      </tr>
+      <tr>
+        <td>Patient Management</td>
+        <td>Allows adding, updating, searching, and deleting patient records with demographic and contact details.</td>
+        <td>Accurate patient master data</td>
+      </tr>
+      <tr>
+        <td>Doctor Management</td>
+        <td>Maintains doctor details, specialization, department mapping, experience, and auto-generated doctor codes.</td>
+        <td>Doctor registry with unique doctor ID</td>
+      </tr>
+      <tr>
+        <td>Department Management</td>
+        <td>Stores department information, department code, incharge name, auto-generated incharge ID, and doctor count.</td>
+        <td>Department master list with tracking IDs</td>
+      </tr>
+      <tr>
+        <td>Appointment Management</td>
+        <td>Connects patients and doctors with date, time, status, and notes. Supports scheduling and modification of appointments.</td>
+        <td>Linked consultation records</td>
+      </tr>
+      <tr>
+        <td>Billing Management</td>
+        <td>Maintains patient bills, appointment references, amount, payment date, billing status, and generated transaction IDs.</td>
+        <td>Financial records with transaction traceability</td>
+      </tr>
+    </table>
+
+    <p>
+      The design emphasizes modularity. Each entity has a route file, a controller file, and a frontend page.
+      This structure reduces coupling. For example, the billing module does not directly modify department data,
+      but it can reference the appointment and patient context through API responses. Similarly, the departments
+      page displays counts of linked doctors without duplicating doctor records.
+    </p>
+  </section>
+
+  <section class="section">
+    <div class="section-header">
+      <h1>5. Screenshots of Application</h1>
+    </div>
+    <p>
+      This section is reserved for screenshots of the working application. The report layout below includes one
+      figure area for each major page. These figures can be replaced with actual screenshots from the running
+      system if required for final submission.
+    </p>
+
+    <div class="figure">Figure 5.1 - Login Page Screenshot Placeholder</div>
+    <div class="caption">The login page allows an existing user to authenticate with email and password.</div>
+
+    <div class="figure">Figure 5.2 - Register Page Screenshot Placeholder</div>
+    <div class="caption">The register page inserts new user details into the MySQL <code>users</code> table and signs the user in.</div>
+
+    <div class="figure">Figure 5.3 - Dashboard Screenshot Placeholder</div>
+    <div class="caption">The dashboard provides a consolidated overview of the system with counts and recent appointments.</div>
+
+    <div class="figure">Figure 5.4 - Patients Page Screenshot Placeholder</div>
+    <div class="caption">This screen supports patient creation, update, deletion, and search.</div>
+
+    <div class="figure">Figure 5.5 - Doctors Page Screenshot Placeholder</div>
+    <div class="caption">The doctors page displays specialization, department mapping, status, and generated doctor ID.</div>
+
+    <div class="figure">Figure 5.6 - Departments Page Screenshot Placeholder</div>
+    <div class="caption">The departments page shows department code, incharge ID, incharge name, phone number, and doctor count.</div>
+
+    <div class="figure">Figure 5.7 - Appointments Page Screenshot Placeholder</div>
+    <div class="caption">The appointments page links patients and doctors by date and time and tracks appointment status.</div>
+
+    <div class="figure">Figure 5.8 - Billing Page Screenshot Placeholder</div>
+    <div class="caption">The billing page shows auto-generated transaction IDs, patient bills, status, amount, and linked appointment details.</div>
+  </section>
+
+  <section class="section">
+    <div class="section-header">
+      <h1>6. Source Code (Important Parts)</h1>
+    </div>
+    <p>
+      The following snippets highlight the important technical implementation areas. Only key parts are shown so
+      that the report remains concise while still demonstrating the main logic of the application.
+    </p>
+
+    <h3>6.1 Backend Server Configuration</h3>
+    <pre>app.use('/api/patients', require('./routes/patients'));
+app.use('/api/doctors', require('./routes/doctors'));
+app.use('/api/appointments', require('./routes/appointments'));
+app.use('/api/departments', require('./routes/departments'));
+app.use('/api/billing', require('./routes/billing'));
+app.use('/api/auth', require('./routes/auth'));
+
+app.get('/api/health', async (req, res, next) =&gt; {
+  await db.query('SELECT 1 AS ok');
+  res.json({ status: 'ok', database: process.env.DB_NAME || 'hospital_db' });
+});</pre>
+
+    <h3>6.2 Authentication Controller</h3>
+    <pre>exports.register = async (req, res) =&gt; {
+  const name = sanitizeString(req.body.name);
+  const email = normalizeEmail(req.body.email);
+  const password = sanitizeString(req.body.password);
+
+  const [result] = await db.query(
+    'INSERT INTO users (name, email, password_hash, role) VALUES (?, ?, ?, ?)',
+    [name, email, hashPassword(password), 'staff']
+  );
+};</pre>
+
+    <h3>6.3 Generated Department, Incharge, Doctor, and Transaction IDs</h3>
+    <pre>function buildRecordCode(prefix, id, padLength = 4) {
+  return `${prefix}${String(id).padStart(padLength, '0')}`;
+}
+
+await db.query('UPDATE departments SET department_code = ?, incharge_id = ? WHERE id = ?', [
+  buildRecordCode('DEP-', result.insertId),
+  buildRecordCode('INC-', result.insertId),
+  result.insertId,
+]);
+
+await db.query('UPDATE doctors SET doctor_code = ? WHERE id = ?', [
+  buildRecordCode('DOC-', result.insertId),
+  result.insertId,
+]);
+
+await db.query('UPDATE billing SET transaction_id = ? WHERE id = ?', [
+  buildRecordCode('TXN-', result.insertId, 6),
+  result.insertId,
+]);</pre>
+
+    <h3>6.4 Frontend Route Protection and Authentication Flow</h3>
+    <pre>function AppShell() {
+  const [currentUser, setCurrentUser] = useState(() =&gt; readStoredUser());
+
+  const handleAuthSuccess = (user) =&gt; {
+    writeStoredUser(user);
+    setCurrentUser(user);
+  };
+
+  return currentUser
+    ? &lt;ProtectedApp currentUser={currentUser} onLogout={handleLogout} /&gt;
+    : &lt;AuthRoutes currentUser={currentUser} onAuthSuccess={handleAuthSuccess} /&gt;;
+}</pre>
+
+    <p>
+      These important sections show that the application is not merely a front-end design. It includes
+      controller-based backend logic, database-driven code generation, authenticated entry into the system, and
+      structured route design in the client.
+    </p>
+  </section>
+
+  <section class="section">
+    <div class="section-header">
+      <h1>7. Database Design (Tables)</h1>
+    </div>
+    <p>
+      The database uses MySQL with a normalized design. The primary key of each table is <code>id</code>, and
+      foreign keys are used to establish relationships between doctors, departments, patients, appointments, and
+      billing. The design also includes user authentication data in the <code>users</code> table.
+    </p>
+
+    <table class="db-table">
+      <tr><th>Table</th><th>Main Fields</th><th>Purpose</th></tr>
+      <tr><td>users</td><td>id, name, email, password_hash, role, created_at</td><td>Stores login and registration data for system users.</td></tr>
+      <tr><td>departments</td><td>id, department_code, incharge_id, name, description, head_name, phone</td><td>Stores hospital department details and generated identifiers.</td></tr>
+      <tr><td>patients</td><td>id, name, dob, gender, blood_group, phone, email, address</td><td>Stores patient master records.</td></tr>
+      <tr><td>doctors</td><td>id, doctor_code, name, specialization, department_id, phone, email, experience, status</td><td>Stores doctor profile data and department linkage.</td></tr>
+      <tr><td>appointments</td><td>id, patient_id, doctor_id, appt_date, appt_time, reason, status, notes</td><td>Tracks bookings between patients and doctors.</td></tr>
+      <tr><td>billing</td><td>id, transaction_id, patient_id, appointment_id, description, amount, status, payment_date</td><td>Stores billing records linked to patients and optionally appointments.</td></tr>
+    </table>
+
+    <h3>7.1 Relationship Summary</h3>
+    <ul class="list">
+      <li>One department can be linked to many doctors.</li>
+      <li>One patient can have many appointments.</li>
+      <li>One doctor can attend many appointments.</li>
+      <li>One patient can have many billing entries.</li>
+      <li>One appointment can optionally be linked to a billing record.</li>
+    </ul>
+
+    <h3>7.2 Design Decisions</h3>
+    <p>
+      The system uses auto-increment numeric IDs internally because they are efficient for joins and indexing.
+      Human-readable business identifiers such as <code>DEP-0001</code>, <code>INC-0001</code>,
+      <code>DOC-0001</code>, and <code>TXN-000001</code> are stored in separate columns for user-facing display.
+      This approach allows the application to maintain clean relational logic while still satisfying reporting and
+      operational needs.
+    </p>
+    <p>
+      Foreign key constraints ensure that a doctor references a valid department and that appointments reference
+      valid patients and doctors. Billing entries reference patients and can also reference appointments. These
+      relationships reduce data inconsistency and make the system more reliable compared to a manual or loosely
+      connected design.
+    </p>
+    <div class="footer-note">
+      Because the application uses parameterized SQL queries through <code>mysql2</code>, the risk of raw SQL
+      injection is reduced significantly in normal usage.
+    </div>
+  </section>
+
+  <section class="section">
+    <div class="section-header">
+      <h1>8. Conclusion</h1>
+    </div>
+    <p>
+      The Hospital Management System presented in this report successfully demonstrates the development of a
+      modern full stack web application for hospital administration. The project integrates React on the frontend,
+      Node.js and Express on the backend, and MySQL as the relational database. The solution covers all core
+      modules required for a meaningful hospital workflow: user authentication, department management, doctor
+      records, patient data, appointments, and billing.
+    </p>
+    <p>
+      A major strength of the system is that it is not limited to basic CRUD alone. It also introduces practical
+      operational identifiers such as department code, incharge ID, doctor ID, and transaction ID, all of which
+      are stored automatically in the database. This makes the application more realistic for case study
+      presentation and better aligned with real administrative processes.
+    </p>
+    <p>
+      From a software engineering perspective, the project demonstrates modular architecture, clear separation of
+      concerns, input validation, relational database design, and end-to-end frontend-backend communication. It
+      is therefore suitable both as an academic submission and as a starting point for a larger hospital
+      management product. In future work, the system can be extended with role-based permissions, doctor
+      availability scheduling, discharge summaries, laboratory and pharmacy modules, PDF reports, analytics, and
+      notification services.
+    </p>
+    <p>
+      In conclusion, the developed system meets the objectives set out at the beginning of the project and offers
+      a structured, scalable, and user-friendly approach to hospital information management.
+    </p>
+  </section>
+</body>
+</html>

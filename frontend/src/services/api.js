@@ -7,7 +7,7 @@ const API = axios.create({
   headers: {
     'Content-Type': 'application/json',
   },
-  timeout: 10000,
+  timeout: 30000,
   withCredentials: true,
 });
 
@@ -26,6 +26,8 @@ API.interceptors.request.use((config) => {
     role = 'doctor';
   } else if (url.includes('/patient') || currentPath.startsWith('/patient')) {
     role = 'patient';
+  } else if (url.includes('/staff') || currentPath.startsWith('/staff')) {
+    role = 'staff';
   }
 
   let token = role ? window.localStorage.getItem(`hms_${role}_token`) : null;
@@ -64,6 +66,7 @@ API.interceptors.response.use(
       if (url.includes('/admin') || currentPath.startsWith('/admin')) role = 'Admin';
       else if (url.includes('/doctor') || currentPath.startsWith('/doctor')) role = 'Doctor';
       else if (url.includes('/patient') || currentPath.startsWith('/patient')) role = 'Patient';
+      else if (url.includes('/staff') || currentPath.startsWith('/staff')) role = 'Staff';
 
       if (role) {
         const roleKey = role.toLowerCase();
@@ -149,6 +152,28 @@ export const getPatientBills = () => API.get('/patient/bills');
 export const payPatientBill = (id) => API.put(`/patient/bills/${id}/pay`);
 export const getPatientFeedback = () => API.get('/patient/feedback');
 export const createPatientFeedback = (data) => API.post('/patient/feedback', data);
+
+export const getStaffDashboard = () => API.get('/staff/dashboard');
+export const getStaffProfile = () => API.get('/staff/profile');
+export const updateStaffProfile = (data) => API.put('/staff/profile', data);
+export const changeStaffPassword = (data) => API.put('/staff/profile/password', data);
+export const getStaffTasks = () => API.get('/staff/tasks');
+export const updateStaffTask = (id, data) => API.put(`/staff/tasks/${id}`, data);
+export const createStaffTask = (data) => API.post('/staff/tasks', data);
+export const getStaffComplaints = () => API.get('/staff/complaints');
+export const updateStaffComplaint = (id, data) => API.put(`/staff/complaints/${id}`, data);
+export const getStaffRoster = () => API.get('/staff/roster');
+export const getStaffDirectory = () => API.get('/staff/directory');
+export const getStaffAttendance = () => API.get('/staff/attendance');
+export const staffCheckIn = () => API.post('/staff/attendance/check-in');
+export const staffCheckOut = () => API.post('/staff/attendance/check-out');
+export const getStaffSchedule = () => API.get('/staff/schedule');
+export const getStaffLeaves = () => API.get('/staff/leaves');
+export const applyStaffLeave = (data) => API.post('/staff/leaves', data);
+export const getStaffSalary = () => API.get('/staff/salary');
+export const getStaffNotifications = () => API.get('/staff/notifications');
+export const markNotificationRead = (id) => API.put(`/staff/notifications/${id}/read`);
+export const markAllNotificationsRead = () => API.put('/staff/notifications/read-all');
 
 
 export const registerUser = registerPatient;

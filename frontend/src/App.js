@@ -28,6 +28,27 @@ import API, {
   getPatientFeedback,
   getPatientPrescriptions,
   getPatientReports,
+  getStaffDashboard,
+  getStaffProfile,
+  updateStaffProfile,
+  changeStaffPassword,
+  getStaffTasks,
+  updateStaffTask,
+  createStaffTask,
+  getStaffComplaints,
+  updateStaffComplaint,
+  getStaffRoster,
+  getStaffDirectory,
+  getStaffAttendance,
+  staffCheckIn,
+  staffCheckOut,
+  getStaffSchedule,
+  getStaffLeaves,
+  applyStaffLeave,
+  getStaffSalary,
+  getStaffNotifications,
+  markNotificationRead,
+  markAllNotificationsRead,
   logoutUser,
   registerPatient,
   roleLogin,
@@ -40,11 +61,26 @@ const TOKEN_KEY = 'hms_rbac_token';
 const NAV_ITEMS = {
   Admin: [
     ['dashboard', 'Dashboard'], ['users', 'Users'], ['patients', 'Patients'], ['doctors', 'Doctors'], ['requests', 'Appointment Requests'], ['appointments', 'Appointments'],
-    ['departments', 'Departments'], ['billing', 'Billing'], ['staff', 'Staff'], ['salaries', 'Salaries'],
-    ['complaints', 'Complaints'], ['feedback', 'Feedback'], ['reports', 'Reports'], ['history', 'History'], ['profile', 'Profile'],
+    ['departments', 'Departments'], ['billing', 'Billing'],
+    ['staff', 'Staff'], ['staff-schedule', 'Staff Schedule'], ['staff-attendance', 'Staff Attendance'], ['staff-leaves', 'Staff Leaves'], ['staff-salaries', 'Staff Salaries'],
+    ['salaries', 'Doctor Salaries'], ['complaints', 'Complaints'], ['feedback', 'Feedback'], ['reports', 'Reports'], ['history', 'History'], ['profile', 'Profile'],
   ],
   Doctor: [['dashboard', 'Dashboard'], ['appointments', 'Today Appointments'], ['appointment-history', 'Appointment History'], ['prescriptions', 'Prescriptions'], ['salary', 'Salary'], ['complaints', 'Complaints'], ['history', 'History'], ['profile', 'Profile']],
   Patient: [['dashboard', 'User Dashboard'], ['appointments', 'Appointment Requests'], ['prescriptions', 'Prescriptions'], ['reports', 'Medical Reports'], ['bills', 'Bills'], ['feedback', 'Feedback'], ['history', 'History'], ['profile', 'Profile']],
+  Staff: [
+    ['dashboard', '🏠 Dashboard'],
+    ['attendance', '📋 Attendance'],
+    ['schedule', '📅 My Schedule'],
+    ['leaves', '🌴 Leave Requests'],
+    ['tasks', '✅ My Tasks'],
+    ['salary', '💰 Salary & Payslips'],
+    ['notifications', '🔔 Notifications'],
+    ['complaints', '🎫 Assigned Tickets'],
+    ['roster', '👥 Duty Roster'],
+    ['directory', '📞 Directory'],
+    ['profile', '👤 My Profile'],
+    ['history', '📜 History'],
+  ],
 };
 
 function readRoleSession(role) {
@@ -73,6 +109,7 @@ function readAllSessions() {
     Admin: readRoleSession('Admin'),
     Doctor: readRoleSession('Doctor'),
     Patient: readRoleSession('Patient'),
+    Staff: readRoleSession('Staff'),
   };
 }
 
@@ -95,21 +132,27 @@ function Sidebar({ role }) {
   return (
     <aside className="sidebar">
       <div className="sidebar-logo">
-        <h2>MediCare HMS</h2>
-        <span>{role} workspace</span>
+        <h2>MediConnect HMS</h2>
+        <span>{role} Portal</span>
       </div>
       <nav className="sidebar-nav">
-        {NAV_ITEMS[role].map(([path, label]) => (
-          <NavLink
-            key={path}
-            to={`/${role.toLowerCase()}/${path}`}
-            end={path === 'dashboard'}
-            className={({ isActive }) => `nav-link${isActive ? ' active' : ''}`}
-          >
-            <span className="nav-icon">{label.slice(0, 2).toUpperCase()}</span>
-            {label}
-          </NavLink>
-        ))}
+        {NAV_ITEMS[role].map(([path, label]) => {
+          const parts = label.split(' ');
+          const hasEmoji = /\p{Extended_Pictographic}/u.test(parts[0]);
+          const icon = hasEmoji ? parts[0] : label.slice(0, 2).toUpperCase();
+          const text = hasEmoji ? parts.slice(1).join(' ') : label;
+          return (
+            <NavLink
+              key={path}
+              to={`/${role.toLowerCase()}/${path}`}
+              end={path === 'dashboard'}
+              className={({ isActive }) => `nav-link${isActive ? ' active' : ''}`}
+            >
+              <span className="nav-icon">{icon}</span>
+              <span>{text}</span>
+            </NavLink>
+          );
+        })}
       </nav>
       <div
         style={{
@@ -119,13 +162,33 @@ function Sidebar({ role }) {
           color: 'rgba(255,255,255,.4)',
         }}
       >
-        Secure role access
+        🔒 Secure Role Access
       </div>
     </aside>
   );
 }
 
 function Topbar({ currentUser, onLogout }) {
+  const navigate = useNavigate();
+  const [unreadCount, setUnreadCount] = useState(0);
+
+  useEffect(() => {
+    if (currentUser?.role === 'Staff') {
+      API.get('/staff/notifications')
+        .then((r) => {
+          const list = Array.isArray(r.data) ? r.data : (r.data.notifications || []);
+          setUnreadCount(list.filter((n) => !n.is_read).length);
+        })
+        .catch(() => {});
+    }
+  }, [currentUser]);
+
+  const handleConfirmLogout = () => {
+    if (window.confirm('Are you sure you want to log out of your employee session?')) {
+      onLogout();
+    }
+  };
+
   const today = new Date().toLocaleDateString('en-IN', {
     weekday: 'long',
     year: 'numeric',
@@ -133,18 +196,72 @@ function Topbar({ currentUser, onLogout }) {
     day: 'numeric',
   });
 
+  const rolePrefix = currentUser?.role ? `/${currentUser.role.toLowerCase()}` : '';
+
   return (
     <div className="topbar">
       <div>
-        <h1>Hospital Management System</h1>
+        <h1 style={{ cursor: 'pointer' }} onClick={() => navigate(`${rolePrefix}/dashboard`)}>MediConnect HMS</h1>
         <span className="topbar-date">{today}</span>
       </div>
-      <div className="topbar-user">
-        <div>
-          <strong>{currentUser.full_name}</strong>
-          <div style={{ color: 'var(--muted)', fontSize: '.8rem' }}>{currentUser.email}</div>
+      <div className="topbar-user" style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
+        {currentUser?.role === 'Staff' && (
+          <button
+            type="button"
+            className="btn btn-outline btn-sm"
+            onClick={() => navigate('/staff/notifications')}
+            style={{ position: 'relative', padding: '6px 10px', fontSize: '1.1rem' }}
+            title="Notifications"
+          >
+            🔔
+            {unreadCount > 0 && (
+              <span style={{
+                position: 'absolute',
+                top: -4,
+                right: -4,
+                background: '#ef4444',
+                color: '#fff',
+                fontSize: '0.65rem',
+                fontWeight: 700,
+                borderRadius: '50%',
+                width: 18,
+                height: 18,
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+              }}>
+                {unreadCount}
+              </span>
+            )}
+          </button>
+        )}
+
+        <div
+          style={{ display: 'flex', alignItems: 'center', gap: 10, cursor: 'pointer' }}
+          onClick={() => navigate(`${rolePrefix}/profile`)}
+          title="View My Profile"
+        >
+          <div style={{
+            width: 34,
+            height: 34,
+            borderRadius: '50%',
+            background: 'linear-gradient(135deg,#0a3d62,#1a6fa8)',
+            color: '#fff',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            fontWeight: 700,
+            fontSize: '0.9rem',
+          }}>
+            {(currentUser.full_name || 'U').charAt(0)}
+          </div>
+          <div style={{ textAlign: 'left' }}>
+            <strong style={{ fontSize: '.9rem' }}>{currentUser.full_name}</strong>
+            <div style={{ color: 'var(--muted)', fontSize: '.75rem' }}>{currentUser.role} • {currentUser.email}</div>
+          </div>
         </div>
-        <button className="btn btn-outline btn-sm" onClick={onLogout}>
+
+        <button className="btn btn-outline btn-sm" onClick={handleConfirmLogout} title="Log out of session">
           Logout
         </button>
       </div>
@@ -170,6 +287,7 @@ function LoginPage({ role, onAuth }) {
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
+  const [showForgot, setShowForgot] = useState(false);
 
   const submit = async (event) => {
     event.preventDefault();
@@ -178,16 +296,110 @@ function LoginPage({ role, onAuth }) {
       const { data } = await roleLogin(role.toLowerCase(), form);
       onAuth(data.user, data.token);
       navigate(data.redirectTo, { replace: true });
-    } catch (requestError) { setError(apiError(requestError, 'Login failed.')); } finally { setLoading(false); }
+    } catch (requestError) { setError(apiError(requestError, 'Login failed. Please check your email and password.')); } finally { setLoading(false); }
   };
 
   const copy = role === 'Admin'
     ? 'Manage hospital records, staff, salary approvals, complaints, and patient feedback.'
     : role === 'Doctor'
       ? 'Review appointments, patients, prescriptions, salary information, and complaints.'
-      : 'Book appointments, access medical records, view bills, and share feedback.';
+      : role === 'Staff'
+        ? 'Access your daily duty roster, attendance, schedule, leave requests, tasks, and payslips.'
+        : 'Book appointments, access medical records, view bills, and manage healthcare.';
 
-  return <div className="auth-shell"><section className="auth-panel auth-panel-info"><span className="auth-brand">MediCare HMS</span><h1>{role} portal</h1><p className="auth-copy">{copy}</p><div className="auth-info-card"><h3>Protected access</h3><ul className="auth-info-list"><li>Role-isolated dashboards and APIs</li><li>JWT sessions with encrypted passwords</li><li>Personal profile and activity controls</li></ul></div></section><section className="auth-panel auth-panel-form"><form className="auth-card" onSubmit={submit}><h2>Sign in</h2><p className="auth-subtitle">Use your {role.toLowerCase()} account.</p>{error && <div className="alert alert-error">{error}</div>}<div className="form-group"><label>Email</label><input type="email" required value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} /></div><div className="form-group" style={{ marginTop: 16 }}><label>Password</label><div style={{ display: 'flex', gap: 8 }}><input type={showPassword ? 'text' : 'password'} required value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} /><button type="button" className="btn btn-outline btn-sm" onClick={() => setShowPassword(!showPassword)}>{showPassword ? 'Hide' : 'Show'}</button></div></div><button className="btn btn-primary auth-submit" disabled={loading}>{loading ? 'Signing in...' : `Sign in as ${role}`}</button>{role === 'Patient' && <p className="auth-footer">New patient? <NavLink to="/patient/register">Create an account</NavLink></p>}</form></section></div>;
+  return (
+    <div className="auth-shell">
+      <section className="auth-panel auth-panel-info">
+        <span className="auth-brand">MediConnect HMS</span>
+        <h1>{role} Portal</h1>
+        <p className="auth-copy">{copy}</p>
+        <div className="auth-info-card">
+          <h3>Protected access</h3>
+          <ul className="auth-info-list">
+            <li>Role-isolated dashboards and APIs</li>
+            <li>JWT sessions with encrypted passwords</li>
+            <li>Personal profile and attendance tracking</li>
+          </ul>
+        </div>
+      </section>
+      <section className="auth-panel auth-panel-form">
+        <form className="auth-card" onSubmit={submit}>
+          <h2>Sign in</h2>
+          <p className="auth-subtitle">
+            {role === 'Staff'
+              ? 'Enter your Employee ID or email to access your staff portal.'
+              : 'Enter your email and password to continue.'}
+          </p>
+          {error && <div className="alert alert-error">{error}</div>}
+
+          <div className="form-group">
+            <label>{role === 'Staff' ? 'Employee ID or Email *' : 'Email *'}</label>
+            <input
+              type="text"
+              required
+              placeholder={role === 'Staff' ? 'e.g. STF-0001 or nurse@hospital.com' : 'your.email@hospital.com'}
+              value={form.email}
+              onChange={(e) => setForm({ ...form, email: e.target.value })}
+            />
+          </div>
+
+          <div className="form-group" style={{ marginTop: 16 }}>
+            <label>Password *</label>
+            <div style={{ display: 'flex', gap: 8 }}>
+              <input
+                type={showPassword ? 'text' : 'password'}
+                required
+                value={form.password}
+                placeholder="Enter your password"
+                onChange={(e) => setForm({ ...form, password: e.target.value })}
+              />
+              <button
+                type="button"
+                className="btn btn-outline btn-sm"
+                onClick={() => setShowPassword(!showPassword)}
+              >
+                {showPassword ? 'Hide' : 'Show'}
+              </button>
+            </div>
+          </div>
+
+          <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 8 }}>
+            <button
+              type="button"
+              style={{ background: 'none', border: 'none', padding: 0, color: '#2563eb', fontSize: '0.82rem', cursor: 'pointer', textDecoration: 'underline' }}
+              onClick={() => setShowForgot(!showForgot)}
+            >
+              Forgot password?
+            </button>
+          </div>
+
+          {showForgot && (
+            <div style={{ marginTop: 10, padding: '10px 14px', background: '#fef3c7', borderRadius: 8, fontSize: '0.82rem', color: '#92400e', border: '1px solid #fde68a' }}>
+              🔒 To reset your password, please contact the <strong>Hospital Administration & HR Department</strong> (Email: admin@hospital.com / Helpdesk Ext: 101).
+            </div>
+          )}
+
+          <button className="btn btn-primary auth-submit" disabled={loading} style={{ marginTop: 16 }}>
+            {loading ? 'Signing in...' : 'Sign in'}
+          </button>
+
+          {role === 'Patient' && (
+            <p className="auth-footer" style={{ marginTop: 12 }}>
+              New patient? <NavLink to="/patient/register">Create an account</NavLink>
+            </p>
+          )}
+
+          <div style={{ marginTop: 18, paddingTop: 12, borderTop: '1px solid #e2e8f0', fontSize: '0.8rem', color: '#64748b', textAlign: 'center' }}>
+            <span>Portals: </span>
+            <NavLink to="/doctor/login" style={{ margin: '0 4px', color: '#2563eb' }}>Doctor</NavLink> •
+            <NavLink to="/admin/login" style={{ margin: '0 4px', color: '#2563eb' }}>Admin</NavLink> •
+            <NavLink to="/staff/login" style={{ margin: '0 4px', color: '#2563eb' }}>Staff</NavLink> •
+            <NavLink to="/patient/login" style={{ margin: '0 4px', color: '#2563eb' }}>Patient</NavLink>
+          </div>
+        </form>
+      </section>
+    </div>
+  );
 }
 
 function PatientRegister({ onAuth }) {
@@ -489,7 +701,7 @@ function ProfilePage({ role }) {
   const [message, setMessage] = useState(''); const [error, setError] = useState('');
   useEffect(() => {
     API.get(`/${role.toLowerCase()}/profile`).then(({ data }) => {
-      const account = data.account || data; const record = data.doctor || data.patient || {};
+      const account = data.account || data; const record = data.doctor || data.patient || data.staff || {};
       setForm({ full_name: account.full_name || record.name || '', mobile: account.mobile || record.phone || '', gender: account.gender || record.gender || '', dob: String(account.dob || record.dob || '').slice(0, 10), blood_group: account.blood_group || record.blood_group || '', address: account.address || record.address || '', emergency_contact: account.emergency_contact || '', specialization: record.specialization || '', experience: record.experience || '' });
     }).catch((requestError) => setError(apiError(requestError)));
   }, [role]);
@@ -532,28 +744,76 @@ function AdminComplaints() {
   return <div className="page"><div className="page-header"><div><h2 className="page-title">Doctor Complaints</h2><p className="page-sub">Review, respond to, and update complaint status.</p></div></div>{message && <div className="alert alert-success">{message}</div>}{error && <div className="alert alert-error">{error}</div>}<div className="card" style={{ padding: 20 }}><div className="table-wrapper"><table><thead><tr><th>Doctor</th><th>Title</th><th>Status</th><th>Admin Response</th><th>Resolution Notes</th><th>Action</th></tr></thead><tbody>{rows.length ? rows.map((row) => { const draft = drafts[row.id] || {}; const getVal = (field, fallback) => draft[field] !== undefined ? draft[field] : (row[field] || fallback); return <tr key={row.id}><td>{row.doctor_name}</td><td>{row.title}</td><td><select value={getVal('status', row.status)} onChange={(e) => setDrafts(prev => ({...prev, [row.id]: {...(prev[row.id]||{}), status: e.target.value}}))}>{['Pending','Under Review','Assigned','In Progress','Resolved','Rejected'].map((item) => <option key={item}>{item}</option>)}</select></td><td><input value={getVal('admin_response', '')} onChange={(e) => setDrafts(prev => ({...prev, [row.id]: {...(prev[row.id]||{}), admin_response: e.target.value}}))}/></td><td><input value={getVal('resolution_notes', '')} onChange={(e) => setDrafts(prev => ({...prev, [row.id]: {...(prev[row.id]||{}), resolution_notes: e.target.value}}))}/></td><td><button className="btn btn-primary btn-sm" onClick={() => save(row)}>Save</button></td></tr>}) : <tr><td colSpan="6" style={{ padding: 20, textAlign: 'center' }}>No complaints available.</td></tr>}</tbody></table></div></div></div>;
 }
 
-/* ================= FIXED: Admin Staff with full CRUD ================= */
+/* ================= Admin Staff (Full CRUD like Doctors) ================= */
 function AdminStaff() {
   const [rows, setRows] = useState([]);
+  const [departments, setDepartments] = useState([]);
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
   const [showModal, setShowModal] = useState(false);
-  const [form, setForm] = useState({ name: '', role: '', email: '', phone: '', status: 'Active' });
+  const [editingId, setEditingId] = useState(null);
+  const emptyForm = {
+    name: '', role: '', designation: '', department_id: '', shift: 'Morning (09:00 - 17:00)',
+    assigned_area: '', email: '', phone: '', joining_date: '', status: 'Active', password: '',
+  };
+  const [form, setForm] = useState(emptyForm);
 
-  const load = () => API.get('/admin/staff').then((response) => setRows(response.data)).catch((requestError) => setError(apiError(requestError)));
+  const load = () => {
+    Promise.all([API.get('/admin/staff'), API.get('/admin/departments')])
+      .then(([sRes, dRes]) => { setRows(sRes.data); setDepartments(dRes.data || []); })
+      .catch((requestError) => setError(apiError(requestError)));
+  };
   usePolling(load);
+
+  const openAdd = () => { setEditingId(null); setForm(emptyForm); setError(''); setShowModal(true); };
+  const openEdit = (row) => {
+    setEditingId(row.id);
+    setForm({
+      name: row.name || '',
+      role: row.role || '',
+      designation: row.designation || row.role || '',
+      department_id: row.department_id || '',
+      shift: row.shift || 'Morning (09:00 - 17:00)',
+      assigned_area: row.assigned_area || '',
+      email: row.email || '',
+      phone: row.phone || '',
+      joining_date: row.joining_date ? String(row.joining_date).slice(0, 10) : '',
+      status: row.status || 'Active',
+      password: '',
+    });
+    setError('');
+    setShowModal(true);
+  };
 
   const submit = async (event) => {
     event.preventDefault();
-    if (!form.name.trim() || !form.role.trim()) {
-      setError('Staff name and role are required.');
+    setMessage(''); setError('');
+    if (!form.name.trim() || !form.role.trim() || !form.email.trim()) {
+      setError('Staff name, role, and email are required.');
       return;
     }
     try {
-      await API.post('/admin/staff', form);
-      setMessage('Staff member added successfully.');
+      if (editingId) {
+        await API.put(`/admin/staff/${editingId}`, form);
+        setMessage('Staff member updated successfully.');
+      } else {
+        await API.post('/admin/staff', form);
+        setMessage('Staff member added successfully (portal login enabled).');
+      }
       setShowModal(false);
-      setForm({ name: '', role: '', email: '', phone: '', status: 'Active' });
+      setForm(emptyForm);
+      setEditingId(null);
+      load();
+    } catch (requestError) {
+      setError(apiError(requestError));
+    }
+  };
+
+  const remove = async (row) => {
+    if (!window.confirm(`Remove staff member "${row.name}" (${row.staff_code})?`)) return;
+    try {
+      await API.delete(`/admin/staff/${row.id}`);
+      setMessage('Staff member removed.');
       load();
     } catch (requestError) {
       setError(apiError(requestError));
@@ -565,11 +825,9 @@ function AdminStaff() {
       <div className="page-header">
         <div>
           <h2 className="page-title">Hospital Staff</h2>
-          <p className="page-sub">Manage non-doctor hospital staff members.</p>
+          <p className="page-sub">Add, edit, and manage nurses, ward boys, cleaning staff, security, and support staff.</p>
         </div>
-        <button className="btn btn-primary" onClick={() => { setForm({ name: '', role: '', email: '', phone: '', status: 'Active' }); setShowModal(true); }}>
-          Add Staff
-        </button>
+        <button className="btn btn-primary" onClick={openAdd}>+ Add Staff</button>
       </div>
       {message && <div className="alert alert-success">{message}</div>}
       {error && <div className="alert alert-error">{error}</div>}
@@ -578,28 +836,45 @@ function AdminStaff() {
           <table>
             <thead>
               <tr>
-                <th>#</th>
-                <th>Staff Code</th>
+                <th>Code</th>
                 <th>Name</th>
-                <th>Role</th>
-                <th>Email</th>
-                <th>Phone</th>
+                <th>Role / Designation</th>
+                <th>Department</th>
+                <th>Shift</th>
+                <th>Assigned Area</th>
+                <th>Contact</th>
                 <th>Status</th>
+                <th>Actions</th>
               </tr>
             </thead>
             <tbody>
-              {rows.length ? rows.map((row, index) => (
+              {rows.length ? rows.map((row) => (
                 <tr key={row.id}>
-                  <td style={{ color: 'var(--muted)' }}>{index + 1}</td>
                   <td><span className="badge badge-info">{row.staff_code}</span></td>
                   <td><strong>{row.name}</strong></td>
-                  <td>{row.role}</td>
-                  <td>{row.email || '-'}</td>
-                  <td>{row.phone || '-'}</td>
+                  <td>
+                    <div>{row.role}</div>
+                    {row.designation && row.designation !== row.role && (
+                      <div style={{ fontSize: '.78rem', color: 'var(--muted)' }}>{row.designation}</div>
+                    )}
+                  </td>
+                  <td>{row.department_name || '—'}</td>
+                  <td style={{ fontSize: '.85rem' }}>{row.shift || '—'}</td>
+                  <td style={{ fontSize: '.85rem' }}>{row.assigned_area || '—'}</td>
+                  <td style={{ fontSize: '.82rem' }}>
+                    <div>{row.email || '—'}</div>
+                    <div style={{ color: 'var(--muted)' }}>{row.phone || '—'}</div>
+                  </td>
                   <td><span className={`badge ${row.status === 'Active' ? 'badge-success' : 'badge-danger'}`}>{row.status}</span></td>
+                  <td>
+                    <div style={{ display: 'flex', gap: 6 }}>
+                      <button className="btn btn-outline btn-sm" onClick={() => openEdit(row)}>Edit</button>
+                      <button className="btn btn-danger btn-sm" onClick={() => remove(row)}>Delete</button>
+                    </div>
+                  </td>
                 </tr>
               )) : (
-                <tr><td colSpan="7" style={{ padding: 24, textAlign: 'center' }}>No staff members available.</td></tr>
+                <tr><td colSpan="9" style={{ padding: 24, textAlign: 'center' }}>No staff members available.</td></tr>
               )}
             </tbody>
           </table>
@@ -609,10 +884,12 @@ function AdminStaff() {
         <div className="modal-overlay" onClick={() => setShowModal(false)}>
           <div className="modal" onClick={(e) => e.stopPropagation()}>
             <div className="modal-header">
-              <h3 className="modal-title">Add Staff Member</h3>
+              <h3 className="modal-title">{editingId ? 'Edit Staff Member' : 'Add Staff Member'}</h3>
               <button className="btn btn-sm" onClick={() => setShowModal(false)}>Close</button>
             </div>
-            <div className="alert alert-success">Staff code will be generated automatically after save.</div>
+            {!editingId && (
+              <div className="alert alert-success">Staff code & Staff Portal login will be created automatically (default password: Staff@123 if blank).</div>
+            )}
             <form onSubmit={submit}>
               <div className="form-grid">
                 <div className="form-group">
@@ -621,32 +898,656 @@ function AdminStaff() {
                 </div>
                 <div className="form-group">
                   <label>Role *</label>
-                  <input required value={form.role} onChange={(e) => setForm({ ...form, role: e.target.value })} placeholder="e.g. Nurse, Receptionist, Technician" />
+                  <input required value={form.role} onChange={(e) => setForm({ ...form, role: e.target.value })} placeholder="e.g. Nurse, Cleaning Staff, Security Guard, Ward Boy" />
                 </div>
                 <div className="form-group">
-                  <label>Email</label>
-                  <input type="email" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} />
+                  <label>Designation</label>
+                  <input value={form.designation} onChange={(e) => setForm({ ...form, designation: e.target.value })} placeholder="e.g. Head Nurse, Ward Attendant" />
+                </div>
+                <div className="form-group">
+                  <label>Department</label>
+                  <select value={form.department_id} onChange={(e) => setForm({ ...form, department_id: e.target.value })}>
+                    <option value="">-- Select Department --</option>
+                    {departments.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
+                  </select>
+                </div>
+                <div className="form-group">
+                  <label>Default Shift</label>
+                  <input value={form.shift} onChange={(e) => setForm({ ...form, shift: e.target.value })} placeholder="Morning (08:00 - 16:00)" />
+                </div>
+                <div className="form-group">
+                  <label>Assigned Area / Ward</label>
+                  <input value={form.assigned_area} onChange={(e) => setForm({ ...form, assigned_area: e.target.value })} placeholder="e.g. ICU Block-C, Main Gate" />
+                </div>
+                <div className="form-group">
+                  <label>Email *</label>
+                  <input type="email" required value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} />
                 </div>
                 <div className="form-group">
                   <label>Phone</label>
                   <input type="tel" value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} />
                 </div>
                 <div className="form-group">
+                  <label>Joining Date</label>
+                  <input type="date" value={form.joining_date} onChange={(e) => setForm({ ...form, joining_date: e.target.value })} />
+                </div>
+                <div className="form-group">
                   <label>Status</label>
                   <select value={form.status} onChange={(e) => setForm({ ...form, status: e.target.value })}>
                     <option value="Active">Active</option>
+                    <option value="On Leave">On Leave</option>
                     <option value="Inactive">Inactive</option>
                   </select>
                 </div>
+                {!editingId && (
+                  <div className="form-group" style={{ gridColumn: '1/-1' }}>
+                    <label>Portal Password (optional, defaults to Staff@123)</label>
+                    <input type="password" value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} placeholder="Leave blank for Staff@123" />
+                  </div>
+                )}
               </div>
               <div className="modal-footer">
                 <button type="button" className="btn btn-outline" onClick={() => setShowModal(false)}>Cancel</button>
-                <button type="submit" className="btn btn-primary">Save Staff</button>
+                <button type="submit" className="btn btn-primary">{editingId ? 'Update Staff' : 'Save Staff'}</button>
               </div>
             </form>
           </div>
         </div>
       )}
+    </div>
+  );
+}
+
+/* ================= Admin Staff Schedule & Work Assignment ================= */
+function AdminStaffSchedule() {
+  const [tab, setTab] = useState('shifts');
+  const [staffList, setStaffList] = useState([]);
+  const [schedules, setSchedules] = useState([]);
+  const [tasks, setTasks] = useState([]);
+  const [filterStaff, setFilterStaff] = useState('');
+  const [msg, setMsg] = useState('');
+  const [error, setError] = useState('');
+
+  const todayStr = new Date().toISOString().slice(0, 10);
+  const [shiftForm, setShiftForm] = useState({
+    id: null, staff_id: '', schedule_date: todayStr, shift_name: 'Morning Shift',
+    shift_start: '08:00', shift_end: '16:00', department: '', assigned_area: '', is_day_off: false, notes: '',
+  });
+  const [taskForm, setTaskForm] = useState({
+    id: null, staff_id: '', title: '', category: 'General Duty', priority: 'Medium',
+    due_date: todayStr, status: 'Pending', description: '', completion_notes: '',
+  });
+
+  const load = () => {
+    Promise.all([
+      API.get('/admin/staff'),
+      API.get('/admin/staff-schedules'),
+      API.get('/admin/staff-tasks'),
+    ])
+      .then(([stRes, scRes, tkRes]) => {
+        setStaffList(stRes.data || []);
+        setSchedules(scRes.data || []);
+        setTasks(tkRes.data || []);
+      })
+      .catch((e) => setError(apiError(e)));
+  };
+  usePolling(load);
+
+  const saveShift = async (e) => {
+    e.preventDefault(); setMsg(''); setError('');
+    try {
+      const payload = {
+        ...shiftForm,
+        shift_start: shiftForm.shift_start.length === 5 ? `${shiftForm.shift_start}:00` : shiftForm.shift_start,
+        shift_end: shiftForm.shift_end.length === 5 ? `${shiftForm.shift_end}:00` : shiftForm.shift_end,
+      };
+      if (shiftForm.id) {
+        await API.put(`/admin/staff-schedules/${shiftForm.id}`, payload);
+        setMsg('Staff shift schedule updated.');
+      } else {
+        await API.post('/admin/staff-schedules', payload);
+        setMsg('Shift schedule assigned to staff member.');
+      }
+      setShiftForm({ id: null, staff_id: '', schedule_date: todayStr, shift_name: 'Morning Shift', shift_start: '08:00', shift_end: '16:00', department: '', assigned_area: '', is_day_off: false, notes: '' });
+      load();
+    } catch (err) { setError(apiError(err)); }
+  };
+
+  const editShift = (s) => {
+    setTab('shifts');
+    setShiftForm({
+      id: s.id,
+      staff_id: s.staff_id,
+      schedule_date: String(s.schedule_date).slice(0, 10),
+      shift_name: s.shift_name || 'Morning Shift',
+      shift_start: String(s.shift_start || '08:00:00').slice(0, 5),
+      shift_end: String(s.shift_end || '16:00:00').slice(0, 5),
+      department: s.department || '',
+      assigned_area: s.assigned_area || '',
+      is_day_off: Boolean(s.is_day_off),
+      notes: s.notes || '',
+    });
+  };
+
+  const deleteShift = async (id) => {
+    if (!window.confirm('Delete this shift schedule?')) return;
+    try { await API.delete(`/admin/staff-schedules/${id}`); setMsg('Schedule deleted.'); load(); }
+    catch (err) { setError(apiError(err)); }
+  };
+
+  const saveTask = async (e) => {
+    e.preventDefault(); setMsg(''); setError('');
+    try {
+      if (taskForm.id) {
+        await API.put(`/admin/staff-tasks/${taskForm.id}`, taskForm);
+        setMsg('Assigned work task updated.');
+      } else {
+        await API.post('/admin/staff-tasks', taskForm);
+        setMsg('Work task assigned to staff member.');
+      }
+      setTaskForm({ id: null, staff_id: '', title: '', category: 'General Duty', priority: 'Medium', due_date: todayStr, status: 'Pending', description: '', completion_notes: '' });
+      load();
+    } catch (err) { setError(apiError(err)); }
+  };
+
+  const editTask = (t) => {
+    setTab('work');
+    setTaskForm({
+      id: t.id,
+      staff_id: t.staff_id,
+      title: t.title || '',
+      category: t.category || 'General Duty',
+      priority: t.priority || 'Medium',
+      due_date: t.due_date ? String(t.due_date).slice(0, 10) : todayStr,
+      status: t.status || 'Pending',
+      description: t.description || '',
+      completion_notes: t.completion_notes || '',
+    });
+  };
+
+  const deleteTask = async (id) => {
+    if (!window.confirm('Delete this assigned work task?')) return;
+    try { await API.delete(`/admin/staff-tasks/${id}`); setMsg('Work task deleted.'); load(); }
+    catch (err) { setError(apiError(err)); }
+  };
+
+  const filteredSchedules = filterStaff ? schedules.filter((s) => String(s.staff_id) === String(filterStaff)) : schedules;
+  const filteredTasks = filterStaff ? tasks.filter((t) => String(t.staff_id) === String(filterStaff)) : tasks;
+
+  return (
+    <div className="page">
+      <div className="page-header">
+        <div>
+          <h2 className="page-title">Staff Schedule & Work Assignment</h2>
+          <p className="page-sub">Assign daily shifts, wards, and work tasks to every hospital staff member.</p>
+        </div>
+        <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+          <select value={filterStaff} onChange={(e) => setFilterStaff(e.target.value)} style={{ padding: '8px 12px', borderRadius: 8, border: '1px solid var(--border)' }}>
+            <option value="">All Staff Members</option>
+            {staffList.map((st) => <option key={st.id} value={st.id}>{st.name} ({st.role})</option>)}
+          </select>
+          <button className={`btn ${tab === 'shifts' ? 'btn-primary' : 'btn-outline'}`} onClick={() => setTab('shifts')}>Shift Schedules ({filteredSchedules.length})</button>
+          <button className={`btn ${tab === 'work' ? 'btn-primary' : 'btn-outline'}`} onClick={() => setTab('work')}>Assign Work / Tasks ({filteredTasks.length})</button>
+        </div>
+      </div>
+      {msg && <div className="alert alert-success">{msg}</div>}
+      {error && <div className="alert alert-error">{error}</div>}
+
+      {tab === 'shifts' ? (
+        <>
+          <form className="card" style={{ padding: 22, marginBottom: 24 }} onSubmit={saveShift}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
+              <h3>{shiftForm.id ? 'Edit Staff Shift Schedule' : 'Assign Shift Schedule to Staff'}</h3>
+              {shiftForm.id && (
+                <button type="button" className="btn btn-outline btn-sm" onClick={() => setShiftForm({ id: null, staff_id: '', schedule_date: todayStr, shift_name: 'Morning Shift', shift_start: '08:00', shift_end: '16:00', department: '', assigned_area: '', is_day_off: false, notes: '' })}>Cancel Edit</button>
+              )}
+            </div>
+            <div className="form-grid">
+              <div className="form-group">
+                <label>Staff Member *</label>
+                <select required disabled={Boolean(shiftForm.id)} value={shiftForm.staff_id} onChange={(e) => {
+                  const st = staffList.find((x) => String(x.id) === e.target.value);
+                  setShiftForm({ ...shiftForm, staff_id: e.target.value, assigned_area: st?.assigned_area || shiftForm.assigned_area });
+                }}>
+                  <option value="">-- Select Staff --</option>
+                  {staffList.map((st) => <option key={st.id} value={st.id}>{st.staff_code} - {st.name} ({st.role})</option>)}
+                </select>
+              </div>
+              <div className="form-group">
+                <label>Schedule Date *</label>
+                <input type="date" required disabled={Boolean(shiftForm.id)} value={shiftForm.schedule_date} onChange={(e) => setShiftForm({ ...shiftForm, schedule_date: e.target.value })} />
+              </div>
+              <div className="form-group">
+                <label>Shift Name</label>
+                <select value={shiftForm.shift_name} onChange={(e) => setShiftForm({ ...shiftForm, shift_name: e.target.value })}>
+                  {['Morning Shift', 'Evening Shift', 'Night Shift', 'General Shift', 'Day Off'].map((n) => <option key={n}>{n}</option>)}
+                </select>
+              </div>
+              <div className="form-group">
+                <label>Start Time</label>
+                <input type="time" value={shiftForm.shift_start} onChange={(e) => setShiftForm({ ...shiftForm, shift_start: e.target.value })} />
+              </div>
+              <div className="form-group">
+                <label>End Time</label>
+                <input type="time" value={shiftForm.shift_end} onChange={(e) => setShiftForm({ ...shiftForm, shift_end: e.target.value })} />
+              </div>
+              <div className="form-group">
+                <label>Department</label>
+                <input value={shiftForm.department} onChange={(e) => setShiftForm({ ...shiftForm, department: e.target.value })} placeholder="e.g. Emergency, ICU, Housekeeping" />
+              </div>
+              <div className="form-group">
+                <label>Assigned Area / Ward</label>
+                <input value={shiftForm.assigned_area} onChange={(e) => setShiftForm({ ...shiftForm, assigned_area: e.target.value })} placeholder="e.g. Ward 3, Main Gate" />
+              </div>
+              <div className="form-group">
+                <label>Weekly Day Off?</label>
+                <select value={shiftForm.is_day_off ? '1' : '0'} onChange={(e) => setShiftForm({ ...shiftForm, is_day_off: e.target.value === '1' })}>
+                  <option value="0">Working Shift</option>
+                  <option value="1">Day Off</option>
+                </select>
+              </div>
+              <div className="form-group" style={{ gridColumn: '1/-1' }}>
+                <label>Work Instructions / Notes</label>
+                <input value={shiftForm.notes} onChange={(e) => setShiftForm({ ...shiftForm, notes: e.target.value })} placeholder="Special shift instructions..." />
+              </div>
+              <div><button className="btn btn-primary">{shiftForm.id ? 'Update Schedule' : 'Assign Schedule'}</button></div>
+            </div>
+          </form>
+
+          <div className="card" style={{ padding: 20 }}>
+            <h3 style={{ marginBottom: 14 }}>All Staff Shift Schedules</h3>
+            <div className="table-wrapper">
+              <table>
+                <thead><tr><th>Date</th><th>Staff</th><th>Role</th><th>Shift</th><th>Timing</th><th>Department / Area</th><th>Type</th><th>Actions</th></tr></thead>
+                <tbody>
+                  {filteredSchedules.length ? filteredSchedules.map((s) => (
+                    <tr key={s.id}>
+                      <td><strong>{fmt(s.schedule_date)}</strong></td>
+                      <td><strong>{s.staff_name}</strong> <span className="badge badge-info" style={{ fontSize: '.7rem' }}>{s.staff_code}</span></td>
+                      <td>{s.staff_role}</td>
+                      <td>{s.shift_name}</td>
+                      <td>{fmtTime(s.shift_start)} – {fmtTime(s.shift_end)}</td>
+                      <td>{s.department || '—'} / {s.assigned_area || '—'}</td>
+                      <td>{s.is_day_off ? <span className="badge badge-success">Day Off</span> : <span className="badge badge-info">Working</span>}</td>
+                      <td>
+                        <div style={{ display: 'flex', gap: 6 }}>
+                          <button className="btn btn-outline btn-sm" onClick={() => editShift(s)}>Edit</button>
+                          <button className="btn btn-danger btn-sm" onClick={() => deleteShift(s.id)}>Delete</button>
+                        </div>
+                      </td>
+                    </tr>
+                  )) : <tr><td colSpan="8" style={{ textAlign: 'center', padding: 20 }}>No schedules found.</td></tr>}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </>
+      ) : (
+        <>
+          <form className="card" style={{ padding: 22, marginBottom: 24 }} onSubmit={saveTask}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
+              <h3>{taskForm.id ? 'Edit Assigned Work Task' : 'Assign New Work / Duty to Staff'}</h3>
+              {taskForm.id && (
+                <button type="button" className="btn btn-outline btn-sm" onClick={() => setTaskForm({ id: null, staff_id: '', title: '', category: 'General Duty', priority: 'Medium', due_date: todayStr, status: 'Pending', description: '', completion_notes: '' })}>Cancel Edit</button>
+              )}
+            </div>
+            <div className="form-grid">
+              <div className="form-group">
+                <label>Assign To Staff *</label>
+                <select required value={taskForm.staff_id} onChange={(e) => setTaskForm({ ...taskForm, staff_id: e.target.value })}>
+                  <option value="">-- Select Staff --</option>
+                  {staffList.map((st) => <option key={st.id} value={st.id}>{st.staff_code} - {st.name} ({st.role})</option>)}
+                </select>
+              </div>
+              <div className="form-group">
+                <label>Work / Duty Title *</label>
+                <input required value={taskForm.title} onChange={(e) => setTaskForm({ ...taskForm, title: e.target.value })} placeholder="e.g. ICU Ward Sanitization, Gate Security Check" />
+              </div>
+              <div className="form-group">
+                <label>Category</label>
+                <select value={taskForm.category} onChange={(e) => setTaskForm({ ...taskForm, category: e.target.value })}>
+                  {['Patient Care', 'Sanitization', 'Patient Transport', 'Security & Access', 'Equipment Supply', 'Bio-Waste', 'General Duty'].map((c) => <option key={c}>{c}</option>)}
+                </select>
+              </div>
+              <div className="form-group">
+                <label>Priority</label>
+                <select value={taskForm.priority} onChange={(e) => setTaskForm({ ...taskForm, priority: e.target.value })}>
+                  {['Low', 'Medium', 'High', 'Urgent'].map((p) => <option key={p}>{p}</option>)}
+                </select>
+              </div>
+              <div className="form-group">
+                <label>Due Date</label>
+                <input type="date" value={taskForm.due_date} onChange={(e) => setTaskForm({ ...taskForm, due_date: e.target.value })} />
+              </div>
+              {taskForm.id && (
+                <div className="form-group">
+                  <label>Status</label>
+                  <select value={taskForm.status} onChange={(e) => setTaskForm({ ...taskForm, status: e.target.value })}>
+                    {['Pending', 'In Progress', 'Completed'].map((s) => <option key={s}>{s}</option>)}
+                  </select>
+                </div>
+              )}
+              <div className="form-group" style={{ gridColumn: '1/-1' }}>
+                <label>Description / Instructions</label>
+                <textarea rows="2" value={taskForm.description} onChange={(e) => setTaskForm({ ...taskForm, description: e.target.value })} placeholder="Detailed instructions for the staff member..." />
+              </div>
+              <div><button className="btn btn-primary">{taskForm.id ? 'Update Task' : 'Assign Work'}</button></div>
+            </div>
+          </form>
+
+          <div className="card" style={{ padding: 20 }}>
+            <h3 style={{ marginBottom: 14 }}>All Assigned Staff Work</h3>
+            <div className="table-wrapper">
+              <table>
+                <thead><tr><th>Staff</th><th>Work Title</th><th>Category</th><th>Priority</th><th>Due Date</th><th>Status</th><th>Notes</th><th>Actions</th></tr></thead>
+                <tbody>
+                  {filteredTasks.length ? filteredTasks.map((t) => (
+                    <tr key={t.id}>
+                      <td><strong>{t.staff_name}</strong><div style={{ fontSize: '.75rem', color: 'var(--muted)' }}>{t.staff_role}</div></td>
+                      <td><strong>{t.title}</strong>{t.description && <div style={{ fontSize: '.78rem', color: 'var(--muted)' }}>{t.description}</div>}</td>
+                      <td><span className="badge badge-info">{t.category}</span></td>
+                      <td><span className={`badge ${t.priority === 'Urgent' ? 'badge-danger' : t.priority === 'High' ? 'badge-warning' : 'badge-info'}`}>{t.priority}</span></td>
+                      <td>{t.due_date ? fmt(t.due_date) : '—'}</td>
+                      <td>{statusBadge(t.status)}</td>
+                      <td style={{ fontSize: '.82rem', color: 'var(--muted)' }}>{t.completion_notes || '—'}</td>
+                      <td>
+                        <div style={{ display: 'flex', gap: 6 }}>
+                          <button className="btn btn-outline btn-sm" onClick={() => editTask(t)}>Edit</button>
+                          <button className="btn btn-danger btn-sm" onClick={() => deleteTask(t.id)}>Delete</button>
+                        </div>
+                      </td>
+                    </tr>
+                  )) : <tr><td colSpan="8" style={{ textAlign: 'center', padding: 20 }}>No tasks assigned.</td></tr>}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
+/* ================= Admin Staff Attendance ================= */
+function AdminStaffAttendance() {
+  const [rows, setRows] = useState([]);
+  const [staffList, setStaffList] = useState([]);
+  const [drafts, setDrafts] = useState({});
+  const [form, setForm] = useState({ staff_id: '', attendance_date: new Date().toISOString().slice(0, 10), status: 'Present', working_hours: 8, notes: '' });
+  const [msg, setMsg] = useState('');
+  const [error, setError] = useState('');
+
+  const load = () => {
+    Promise.all([API.get('/admin/staff-attendance'), API.get('/admin/staff')])
+      .then(([aRes, sRes]) => { setRows(aRes.data || []); setStaffList(sRes.data || []); })
+      .catch((e) => setError(apiError(e)));
+  };
+  usePolling(load);
+
+  const addAttendance = async (e) => {
+    e.preventDefault(); setMsg(''); setError('');
+    try { await API.post('/admin/staff-attendance', form); setMsg('Staff attendance saved.'); load(); }
+    catch (err) { setError(apiError(err)); }
+  };
+
+  const updateRow = async (row) => {
+    const d = drafts[row.id] || {};
+    try {
+      await API.put(`/admin/staff-attendance/${row.id}`, {
+        status: d.status ?? row.status,
+        working_hours: d.working_hours ?? row.working_hours,
+        notes: d.notes ?? row.notes,
+      });
+      setMsg(`Updated attendance for ${row.staff_name}.`);
+      load();
+    } catch (err) { setError(apiError(err)); }
+  };
+
+  return (
+    <div className="page">
+      <div className="page-header"><div><h2 className="page-title">Staff Attendance</h2><p className="page-sub">View and edit daily attendance records for all hospital staff.</p></div></div>
+      {msg && <div className="alert alert-success">{msg}</div>}
+      {error && <div className="alert alert-error">{error}</div>}
+
+      <form className="card" style={{ padding: 22, marginBottom: 24 }} onSubmit={addAttendance}>
+        <h3 style={{ marginBottom: 14 }}>Mark / Record Attendance</h3>
+        <div className="form-grid">
+          <div className="form-group">
+            <label>Staff Member *</label>
+            <select required value={form.staff_id} onChange={(e) => setForm({ ...form, staff_id: e.target.value })}>
+              <option value="">-- Select Staff --</option>
+              {staffList.map((st) => <option key={st.id} value={st.id}>{st.staff_code} - {st.name} ({st.role})</option>)}
+            </select>
+          </div>
+          <div className="form-group">
+            <label>Date *</label>
+            <input type="date" required value={form.attendance_date} onChange={(e) => setForm({ ...form, attendance_date: e.target.value })} />
+          </div>
+          <div className="form-group">
+            <label>Status</label>
+            <select value={form.status} onChange={(e) => setForm({ ...form, status: e.target.value })}>
+              {['Present', 'Absent', 'Leave', 'Half Day'].map((s) => <option key={s}>{s}</option>)}
+            </select>
+          </div>
+          <div className="form-group">
+            <label>Working Hours</label>
+            <input type="number" step="0.5" min="0" max="24" value={form.working_hours} onChange={(e) => setForm({ ...form, working_hours: e.target.value })} />
+          </div>
+          <div className="form-group" style={{ gridColumn: '1/-1' }}>
+            <label>Notes</label>
+            <input value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} placeholder="Optional remarks" />
+          </div>
+          <div><button className="btn btn-primary">Save Attendance</button></div>
+        </div>
+      </form>
+
+      <div className="card" style={{ padding: 20 }}>
+        <div className="table-wrapper">
+          <table>
+            <thead><tr><th>Date</th><th>Staff</th><th>Role</th><th>Check In</th><th>Check Out</th><th>Hours</th><th>Status</th><th>Action</th></tr></thead>
+            <tbody>
+              {rows.length ? rows.map((r) => (
+                <tr key={r.id}>
+                  <td><strong>{fmt(r.attendance_date)}</strong></td>
+                  <td><strong>{r.staff_name}</strong> <span className="badge badge-info" style={{ fontSize: '.7rem' }}>{r.staff_code}</span></td>
+                  <td>{r.staff_role}</td>
+                  <td>{r.check_in_time ? fmtDateTime(r.check_in_time) : '—'}</td>
+                  <td>{r.check_out_time ? fmtDateTime(r.check_out_time) : '—'}</td>
+                  <td><input type="number" step="0.5" style={{ width: 70 }} value={drafts[r.id]?.working_hours ?? r.working_hours ?? 0} onChange={(e) => setDrafts({ ...drafts, [r.id]: { ...drafts[r.id], working_hours: e.target.value } })} /></td>
+                  <td>
+                    <select value={drafts[r.id]?.status ?? r.status} onChange={(e) => setDrafts({ ...drafts, [r.id]: { ...drafts[r.id], status: e.target.value } })}>
+                      {['Present', 'Absent', 'Leave', 'Half Day'].map((s) => <option key={s}>{s}</option>)}
+                    </select>
+                  </td>
+                  <td><button className="btn btn-primary btn-sm" onClick={() => updateRow(r)}>Save</button></td>
+                </tr>
+              )) : <tr><td colSpan="8" style={{ textAlign: 'center', padding: 20 }}>No attendance records.</td></tr>}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/* ================= Admin Staff Leaves ================= */
+function AdminStaffLeaves() {
+  const [rows, setRows] = useState([]);
+  const [remarks, setRemarks] = useState({});
+  const [msg, setMsg] = useState('');
+  const [error, setError] = useState('');
+
+  const load = () => API.get('/admin/staff-leaves').then((r) => setRows(r.data || [])).catch((e) => setError(apiError(e)));
+  usePolling(load);
+
+  const act = async (row, status) => {
+    setMsg(''); setError('');
+    try {
+      await API.put(`/admin/staff-leaves/${row.id}`, { status, admin_remarks: remarks[row.id] ?? row.admin_remarks ?? '' });
+      setMsg(`Leave request for ${row.staff_name} marked as ${status}.`);
+      load();
+    } catch (err) { setError(apiError(err)); }
+  };
+
+  return (
+    <div className="page">
+      <div className="page-header"><div><h2 className="page-title">Staff Leave Requests</h2><p className="page-sub">Review, approve, or reject leave requests from hospital staff.</p></div></div>
+      {msg && <div className="alert alert-success">{msg}</div>}
+      {error && <div className="alert alert-error">{error}</div>}
+      <div className="card" style={{ padding: 20 }}>
+        <div className="table-wrapper">
+          <table>
+            <thead><tr><th>Staff</th><th>Type</th><th>Dates</th><th>Days</th><th>Reason</th><th>Status</th><th>Admin Remarks</th><th>Action</th></tr></thead>
+            <tbody>
+              {rows.length ? rows.map((r) => (
+                <tr key={r.id}>
+                  <td><strong>{r.staff_name}</strong><div style={{ fontSize: '.75rem', color: 'var(--muted)' }}>{r.staff_role} • Bal: C:{r.casual_leave_balance} S:{r.sick_leave_balance} E:{r.emergency_leave_balance}</div></td>
+                  <td><span className="badge badge-info">{r.leave_type}</span></td>
+                  <td style={{ fontSize: '.85rem' }}>{fmt(r.start_date)} → {fmt(r.end_date)}</td>
+                  <td><strong>{r.total_days}</strong></td>
+                  <td style={{ maxWidth: 180, fontSize: '.85rem' }}>{r.reason}</td>
+                  <td>{statusBadge(r.status)}</td>
+                  <td><input value={remarks[r.id] ?? r.admin_remarks ?? ''} onChange={(e) => setRemarks({ ...remarks, [r.id]: e.target.value })} placeholder="Remarks..." /></td>
+                  <td>
+                    <div style={{ display: 'flex', gap: 6 }}>
+                      <button className="btn btn-primary btn-sm" onClick={() => act(r, 'Approved')}>Approve</button>
+                      <button className="btn btn-danger btn-sm" onClick={() => act(r, 'Rejected')}>Reject</button>
+                    </div>
+                  </td>
+                </tr>
+              )) : <tr><td colSpan="8" style={{ textAlign: 'center', padding: 20 }}>No leave requests yet.</td></tr>}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/* ================= Admin Staff Salaries ================= */
+function AdminStaffSalaries() {
+  const [rows, setRows] = useState([]);
+  const [staffList, setStaffList] = useState([]);
+  const [form, setForm] = useState({
+    staff_id: '', month: new Date().toISOString().slice(0, 7),
+    basic_salary: 20000, hra: 4000, transport_allowance: 1500, medical_allowance: 1000,
+    pf_deduction: 1800, tax_deduction: 0, other_deductions: 0, payment_status: 'Pending', payment_date: '',
+  });
+  const [msg, setMsg] = useState('');
+  const [error, setError] = useState('');
+
+  const load = () => {
+    Promise.all([API.get('/admin/staff-salaries'), API.get('/admin/staff')])
+      .then(([salRes, stRes]) => { setRows(salRes.data || []); setStaffList(stRes.data || []); })
+      .catch((e) => setError(apiError(e)));
+  };
+  usePolling(load);
+
+  const netPreview = Math.max(0,
+    Number(form.basic_salary || 0) + Number(form.hra || 0) + Number(form.transport_allowance || 0) + Number(form.medical_allowance || 0)
+    - (Number(form.pf_deduction || 0) + Number(form.tax_deduction || 0) + Number(form.other_deductions || 0))
+  );
+
+  const save = async (e) => {
+    e.preventDefault(); setMsg(''); setError('');
+    try { await API.post('/admin/staff-salaries', form); setMsg('Staff salary / payslip saved.'); load(); }
+    catch (err) { setError(apiError(err)); }
+  };
+
+  const markPaid = async (row) => {
+    try {
+      await API.put(`/admin/staff-salaries/${row.id}`, { ...row, payment_status: 'Paid', payment_date: new Date().toISOString().slice(0, 10) });
+      setMsg(`Marked ${row.staff_name} (${row.month}) as Paid.`);
+      load();
+    } catch (err) { setError(apiError(err)); }
+  };
+
+  const loadIntoForm = (r) => {
+    setForm({
+      staff_id: r.staff_id,
+      month: r.month,
+      basic_salary: r.basic_salary,
+      hra: r.hra,
+      transport_allowance: r.transport_allowance,
+      medical_allowance: r.medical_allowance,
+      pf_deduction: r.pf_deduction,
+      tax_deduction: r.tax_deduction,
+      other_deductions: r.other_deductions,
+      payment_status: r.payment_status,
+      payment_date: r.payment_date ? String(r.payment_date).slice(0, 10) : '',
+    });
+  };
+
+  return (
+    <div className="page">
+      <div className="page-header"><div><h2 className="page-title">Staff Salaries & Payslips</h2><p className="page-sub">Manage monthly salary breakdowns and payment status for hospital staff.</p></div></div>
+      {msg && <div className="alert alert-success">{msg}</div>}
+      {error && <div className="alert alert-error">{error}</div>}
+
+      <form className="card" style={{ padding: 22, marginBottom: 24 }} onSubmit={save}>
+        <h3 style={{ marginBottom: 14 }}>Create / Edit Staff Payslip</h3>
+        <div className="form-grid">
+          <div className="form-group">
+            <label>Staff Member *</label>
+            <select required value={form.staff_id} onChange={(e) => setForm({ ...form, staff_id: e.target.value })}>
+              <option value="">-- Select Staff --</option>
+              {staffList.map((st) => <option key={st.id} value={st.id}>{st.staff_code} - {st.name} ({st.role})</option>)}
+            </select>
+          </div>
+          <div className="form-group">
+            <label>Month (YYYY-MM) *</label>
+            <input type="month" required value={form.month} onChange={(e) => setForm({ ...form, month: e.target.value })} />
+          </div>
+          <div className="form-group"><label>Basic Salary</label><input type="number" value={form.basic_salary} onChange={(e) => setForm({ ...form, basic_salary: e.target.value })} /></div>
+          <div className="form-group"><label>HRA</label><input type="number" value={form.hra} onChange={(e) => setForm({ ...form, hra: e.target.value })} /></div>
+          <div className="form-group"><label>Transport Allowance</label><input type="number" value={form.transport_allowance} onChange={(e) => setForm({ ...form, transport_allowance: e.target.value })} /></div>
+          <div className="form-group"><label>Medical Allowance</label><input type="number" value={form.medical_allowance} onChange={(e) => setForm({ ...form, medical_allowance: e.target.value })} /></div>
+          <div className="form-group"><label>PF Deduction</label><input type="number" value={form.pf_deduction} onChange={(e) => setForm({ ...form, pf_deduction: e.target.value })} /></div>
+          <div className="form-group"><label>Tax Deduction</label><input type="number" value={form.tax_deduction} onChange={(e) => setForm({ ...form, tax_deduction: e.target.value })} /></div>
+          <div className="form-group"><label>Other Deductions</label><input type="number" value={form.other_deductions} onChange={(e) => setForm({ ...form, other_deductions: e.target.value })} /></div>
+          <div className="form-group">
+            <label>Payment Status</label>
+            <select value={form.payment_status} onChange={(e) => setForm({ ...form, payment_status: e.target.value })}>
+              <option value="Pending">Pending</option>
+              <option value="Paid">Paid</option>
+            </select>
+          </div>
+          <div style={{ gridColumn: '1/-1', background: '#eff6ff', padding: '10px 14px', borderRadius: 8, fontWeight: 600, color: '#1e40af' }}>
+            Calculated Net Salary: ₹{netPreview.toLocaleString('en-IN')}
+          </div>
+          <div><button className="btn btn-primary">Save Payslip</button></div>
+        </div>
+      </form>
+
+      <div className="card" style={{ padding: 20 }}>
+        <div className="table-wrapper">
+          <table>
+            <thead><tr><th>Month</th><th>Staff</th><th>Role</th><th>Basic</th><th>Allowances</th><th>Deductions</th><th>Net Salary</th><th>Status</th><th>Actions</th></tr></thead>
+            <tbody>
+              {rows.length ? rows.map((r) => (
+                <tr key={r.id}>
+                  <td><strong>{r.month}</strong></td>
+                  <td><strong>{r.staff_name}</strong></td>
+                  <td>{r.staff_role}</td>
+                  <td>₹{Number(r.basic_salary || 0).toLocaleString('en-IN')}</td>
+                  <td>₹{Number((r.hra || 0) + (r.transport_allowance || 0) + (r.medical_allowance || 0)).toLocaleString('en-IN')}</td>
+                  <td>₹{Number((r.pf_deduction || 0) + (r.tax_deduction || 0) + (r.other_deductions || 0)).toLocaleString('en-IN')}</td>
+                  <td><strong>₹{Number(r.net_salary || 0).toLocaleString('en-IN')}</strong></td>
+                  <td>{statusBadge(r.payment_status)}</td>
+                  <td>
+                    <div style={{ display: 'flex', gap: 6 }}>
+                      <button className="btn btn-outline btn-sm" onClick={() => loadIntoForm(r)}>Edit</button>
+                      {r.payment_status !== 'Paid' && (
+                        <button className="btn btn-primary btn-sm" onClick={() => markPaid(r)}>Mark Paid</button>
+                      )}
+                    </div>
+                  </td>
+                </tr>
+              )) : <tr><td colSpan="9" style={{ textAlign: 'center', padding: 20 }}>No salary records yet.</td></tr>}
+            </tbody>
+          </table>
+        </div>
+      </div>
     </div>
   );
 }
@@ -886,6 +1787,1173 @@ function AdminReports() {
   );
 }
 
+
+// ═══════════════════════════════════════════════════════════════
+//  STAFF EMPLOYEE PORTAL COMPONENTS
+// ═══════════════════════════════════════════════════════════════
+
+// ── Shared helpers ──────────────────────────────────────────────
+function fmt(dateStr) { return dateStr ? String(dateStr).slice(0,10) : '-'; }
+function fmtTime(t) { return t ? String(t).slice(0,5) : '-'; }
+function fmtDateTime(d) { if (!d) return '-'; const dt = new Date(d); return dt.toLocaleString('en-IN', { day:'2-digit', month:'short', hour:'2-digit', minute:'2-digit' }); }
+function statusBadge(status) {
+  const map = { Present:'badge-success', Absent:'badge-danger', Leave:'badge-warning', 'Half Day':'badge-info', Approved:'badge-success', Rejected:'badge-danger', Pending:'badge-warning', Paid:'badge-success', Completed:'badge-success', 'In Progress':'badge-info', Urgent:'badge-danger', High:'badge-warning', Medium:'badge-info', Low:'badge-success' };
+  return <span className={`badge ${map[status]||'badge-info'}`}>{status}</span>;
+}
+
+// ── STAFF DASHBOARD ─────────────────────────────────────────────
+function StaffDashboard() {
+  const [data, setData] = useState(null);
+  const [error, setError] = useState('');
+  const [checkinMsg, setCheckinMsg] = useState('');
+  const navigate = useNavigate();
+
+  const load = () => API.get('/staff/dashboard').then((r) => setData(r.data)).catch((e) => setError(apiError(e)));
+  usePolling(load);
+
+  const handleCheckIn = async () => {
+    try {
+      const r = await API.post('/staff/attendance/check-in');
+      setCheckinMsg(r.data.message);
+      load();
+    } catch (e) { setCheckinMsg(apiError(e)); }
+  };
+  const handleCheckOut = async () => {
+    try {
+      const r = await API.post('/staff/attendance/check-out');
+      setCheckinMsg(r.data.message);
+      load();
+    } catch (e) { setCheckinMsg(apiError(e)); }
+  };
+
+  const staff = data?.staff || {};
+  const cards = data?.cards || {};
+  const att = data?.attendance;
+  const sched = data?.todaySchedule;
+  const bal = data?.leaveBalance || {};
+  const today = new Date().toLocaleDateString('en-IN', { weekday:'long', year:'numeric', month:'long', day:'numeric' });
+
+  return (
+    <div className="page">
+      {/* Welcome Banner */}
+      <div className="card" style={{ padding:'28px 32px', marginBottom:24, background:'linear-gradient(135deg,#0a3d62 0%,#1a6fa8 100%)', color:'#fff', display:'flex', flexWrap:'wrap', gap:20, alignItems:'center', justifyContent:'space-between' }}>
+        <div>
+          <div style={{ fontSize:'.85rem', color:'rgba(255,255,255,.7)', marginBottom:4 }}>{today}</div>
+          <h2 style={{ fontSize:'1.8rem', color:'#fff', margin:'4px 0 8px' }}>Welcome, {staff.name || 'Staff Member'}! 👋</h2>
+          <div style={{ display:'flex', flexWrap:'wrap', gap:12, fontSize:'.88rem', color:'rgba(255,255,255,.85)' }}>
+            <span>🪪 {staff.staff_code || 'STF'}</span>
+            <span>• 🏷️ {staff.role || 'Staff'}</span>
+            <span>• 🏥 {staff.assigned_area || 'General Ward'}</span>
+            <span>• 📌 {staff.designation || 'Staff Member'}</span>
+          </div>
+        </div>
+        <div style={{ display:'flex', gap:10 }}>
+          {!att?.check_in_time && (
+            <button className="btn" style={{ background:'#2ec4b6', color:'#fff', fontWeight:600 }} onClick={handleCheckIn}>✅ Check In</button>
+          )}
+          {att?.check_in_time && !att?.check_out_time && (
+            <button className="btn" style={{ background:'#e74c3c', color:'#fff', fontWeight:600 }} onClick={handleCheckOut}>🚪 Check Out</button>
+          )}
+          {att?.check_in_time && att?.check_out_time && (
+            <div style={{ background:'rgba(255,255,255,.15)', borderRadius:10, padding:'10px 18px', fontSize:'.88rem', fontWeight:600 }}>✓ Shift Completed ({att.working_hours}h)</div>
+          )}
+        </div>
+      </div>
+
+      {error && <div className="alert alert-error">{error}</div>}
+      {checkinMsg && <div className="alert alert-success">{checkinMsg}</div>}
+
+      {/* Stats Cards */}
+      <div className="stats-grid" style={{ marginBottom:24 }}>
+        {[
+          { label:'Total Duties', value:cards.totalDuties||0, bg:'#dbeafe', icon:'📋' },
+          { label:'Pending Duties', value:cards.pendingDuties||0, bg:'#fef3c7', icon:'⏳' },
+          { label:'Completed Duties', value:cards.completedDuties||0, bg:'#d1fae5', icon:'✅' },
+          { label:'Pending Leaves', value:cards.pendingLeaves||0, bg:'#ede9fe', icon:'🌴' },
+          { label:'Unread Notifications', value:cards.unreadNotifications||0, bg:'#fee2e2', icon:'🔔' },
+          { label:'Assigned Tickets', value:cards.assignedTickets||0, bg:'#e0f2fe', icon:'🎫' },
+        ].map(c => (
+          <div className="stat-card" key={c.label}>
+            <div className="stat-icon" style={{ background:c.bg, fontSize:'1.5rem' }}>{c.icon}</div>
+            <div className="stat-info"><h3>{c.value}</h3><p>{c.label}</p></div>
+          </div>
+        ))}
+      </div>
+
+      <div style={{ display:'grid', gridTemplateColumns:'repeat(auto-fit,minmax(300px,1fr))', gap:24 }}>
+        {/* Today Attendance */}
+        <div className="card" style={{ padding:22 }}>
+          <h3 style={{ marginBottom:14, color:'var(--primary)' }}>📋 Today's Attendance</h3>
+          {att ? (
+            <div style={{ display:'grid', gap:10 }}>
+              <div style={{ display:'flex', justifyContent:'space-between' }}><span style={{ color:'var(--muted)' }}>Status</span>{statusBadge(att.status)}</div>
+              <div style={{ display:'flex', justifyContent:'space-between' }}><span style={{ color:'var(--muted)' }}>Check In</span><strong>{att.check_in_time ? fmtDateTime(att.check_in_time) : 'Not checked in'}</strong></div>
+              <div style={{ display:'flex', justifyContent:'space-between' }}><span style={{ color:'var(--muted)' }}>Check Out</span><strong>{att.check_out_time ? fmtDateTime(att.check_out_time) : 'Not checked out'}</strong></div>
+              <div style={{ display:'flex', justifyContent:'space-between' }}><span style={{ color:'var(--muted)' }}>Working Hours</span><strong>{att.working_hours || 0} hrs</strong></div>
+            </div>
+          ) : (
+            <div style={{ textAlign:'center', padding:'16px 0', color:'var(--muted)' }}>
+              <div style={{ fontSize:'2rem', marginBottom:8 }}>📍</div>
+              <p>Not checked in yet. Click <strong>Check In</strong> above to start your shift.</p>
+            </div>
+          )}
+          <button className="btn btn-outline btn-sm" style={{ marginTop:14, width:'100%' }} onClick={() => navigate('/staff/attendance')}>View Full Attendance →</button>
+        </div>
+
+        {/* Today's Schedule */}
+        <div className="card" style={{ padding:22 }}>
+          <h3 style={{ marginBottom:14, color:'var(--primary)' }}>📅 Today's Shift</h3>
+          {sched ? (
+            sched.is_day_off ? (
+              <div style={{ textAlign:'center', padding:16, background:'#f0fdf4', borderRadius:10 }}>
+                <div style={{ fontSize:'2rem' }}>🌴</div>
+                <p style={{ fontWeight:600, color:'#065f46', marginTop:8 }}>Day Off</p>
+                <p style={{ fontSize:'.85rem', color:'var(--muted)' }}>Enjoy your day off!</p>
+              </div>
+            ) : (
+              <div style={{ display:'grid', gap:10 }}>
+                <div style={{ display:'flex', justifyContent:'space-between' }}><span style={{ color:'var(--muted)' }}>Shift</span><strong>{sched.shift_name}</strong></div>
+                <div style={{ display:'flex', justifyContent:'space-between' }}><span style={{ color:'var(--muted)' }}>Start Time</span><strong>{fmtTime(sched.shift_start)}</strong></div>
+                <div style={{ display:'flex', justifyContent:'space-between' }}><span style={{ color:'var(--muted)' }}>End Time</span><strong>{fmtTime(sched.shift_end)}</strong></div>
+                <div style={{ display:'flex', justifyContent:'space-between' }}><span style={{ color:'var(--muted)' }}>Department</span><strong>{sched.department || '-'}</strong></div>
+                <div style={{ display:'flex', justifyContent:'space-between' }}><span style={{ color:'var(--muted)' }}>Area</span><strong>{sched.assigned_area || '-'}</strong></div>
+              </div>
+            )
+          ) : (
+            <p style={{ color:'var(--muted)', textAlign:'center', padding:16 }}>No shift scheduled for today.</p>
+          )}
+          <button className="btn btn-outline btn-sm" style={{ marginTop:14, width:'100%' }} onClick={() => navigate('/staff/schedule')}>View Full Schedule →</button>
+        </div>
+
+        {/* Leave Balance */}
+        <div className="card" style={{ padding:22 }}>
+          <h3 style={{ marginBottom:14, color:'var(--primary)' }}>🌴 Leave Balance</h3>
+          <div style={{ display:'grid', gap:12 }}>
+            {[
+              { label:'Casual Leave', value:bal.casual_leave_balance||12, total:12, color:'#3b82f6' },
+              { label:'Sick Leave', value:bal.sick_leave_balance||10, total:10, color:'#10b981' },
+              { label:'Emergency Leave', value:bal.emergency_leave_balance||5, total:5, color:'#f59e0b' },
+            ].map(l => (
+              <div key={l.label}>
+                <div style={{ display:'flex', justifyContent:'space-between', marginBottom:4 }}>
+                  <span style={{ fontSize:'.88rem' }}>{l.label}</span>
+                  <span style={{ fontWeight:700, color:l.color }}>{l.value} / {l.total}</span>
+                </div>
+                <div style={{ background:'#e2e8f0', borderRadius:4, height:6 }}>
+                  <div style={{ width:`${(l.value/l.total)*100}%`, background:l.color, height:6, borderRadius:4, transition:'.3s' }} />
+                </div>
+              </div>
+            ))}
+          </div>
+          <button className="btn btn-outline btn-sm" style={{ marginTop:14, width:'100%' }} onClick={() => navigate('/staff/leaves')}>Apply for Leave →</button>
+        </div>
+
+        {/* Quick Links */}
+        <div className="card" style={{ padding:22 }}>
+          <h3 style={{ marginBottom:14, color:'var(--primary)' }}>⚡ Quick Access</h3>
+          <div style={{ display:'grid', gridTemplateColumns:'1fr 1fr', gap:10 }}>
+            {[
+              { label:'My Tasks', path:'/staff/tasks', icon:'✅', bg:'#dbeafe' },
+              { label:'Leave Request', path:'/staff/leaves', icon:'🌴', bg:'#d1fae5' },
+              { label:'My Salary', path:'/staff/salary', icon:'💰', bg:'#fef3c7' },
+              { label:'Notifications', path:'/staff/notifications', icon:'🔔', bg:'#fee2e2' },
+              { label:'Duty Roster', path:'/staff/roster', icon:'👥', bg:'#ede9fe' },
+              { label:'My Profile', path:'/staff/profile', icon:'👤', bg:'#e0f2fe' },
+            ].map(item => (
+              <button key={item.path} className="btn" style={{ background:item.bg, color:'var(--text)', justifyContent:'center', flexDirection:'column', gap:4, padding:'14px 10px', fontSize:'.82rem', fontWeight:600 }} onClick={() => navigate(item.path)}>
+                <span style={{ fontSize:'1.3rem' }}>{item.icon}</span>
+                {item.label}
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ── STAFF ATTENDANCE ────────────────────────────────────────────
+function StaffAttendance() {
+  const [data, setData] = useState(null);
+  const [msg, setMsg] = useState('');
+  const [error, setError] = useState('');
+
+  const load = () => API.get('/staff/attendance').then(r => setData(r.data)).catch(e => setError(apiError(e)));
+  usePolling(load);
+
+  const checkIn = async () => {
+    try { const r = await API.post('/staff/attendance/check-in'); setMsg(r.data.message); load(); }
+    catch (e) { setError(apiError(e)); }
+  };
+  const checkOut = async () => {
+    try { const r = await API.post('/staff/attendance/check-out'); setMsg(r.data.message); load(); }
+    catch (e) { setError(apiError(e)); }
+  };
+
+  const today = data?.today;
+  const monthly = data?.monthly || {};
+  const history = data?.history || [];
+
+  return (
+    <div className="page">
+      <div className="page-header">
+        <div><h2 className="page-title">My Attendance</h2><p className="page-sub">Track your daily check-in, check-out, and monthly summary.</p></div>
+      </div>
+      {msg && <div className="alert alert-success">{msg}</div>}
+      {error && <div className="alert alert-error">{error}</div>}
+
+      {/* Today's status + action */}
+      <div className="card" style={{ padding:24, marginBottom:24 }}>
+        <h3 style={{ marginBottom:16 }}>Today's Status</h3>
+        <div style={{ display:'flex', flexWrap:'wrap', gap:20, alignItems:'center' }}>
+          <div style={{ flex:1, minWidth:200 }}>
+            <div style={{ display:'grid', gap:10 }}>
+              <div style={{ display:'flex', gap:16 }}><span style={{ color:'var(--muted)', minWidth:100 }}>Date</span><strong>{new Date().toLocaleDateString('en-IN')}</strong></div>
+              <div style={{ display:'flex', gap:16 }}><span style={{ color:'var(--muted)', minWidth:100 }}>Status</span>{today ? statusBadge(today.status) : <span className="badge badge-warning">Not Recorded</span>}</div>
+              <div style={{ display:'flex', gap:16 }}><span style={{ color:'var(--muted)', minWidth:100 }}>Check In</span><strong>{today?.check_in_time ? fmtDateTime(today.check_in_time) : '—'}</strong></div>
+              <div style={{ display:'flex', gap:16 }}><span style={{ color:'var(--muted)', minWidth:100 }}>Check Out</span><strong>{today?.check_out_time ? fmtDateTime(today.check_out_time) : '—'}</strong></div>
+              <div style={{ display:'flex', gap:16 }}><span style={{ color:'var(--muted)', minWidth:100 }}>Working Hrs</span><strong>{today?.working_hours || 0} hrs</strong></div>
+            </div>
+          </div>
+          <div style={{ display:'flex', flexDirection:'column', gap:12 }}>
+            {(!today?.check_in_time) && (
+              <button className="btn btn-primary" style={{ padding:'14px 28px', fontSize:'1rem' }} onClick={checkIn}>✅ Check In</button>
+            )}
+            {today?.check_in_time && !today?.check_out_time && (
+              <button className="btn btn-danger" style={{ padding:'14px 28px', fontSize:'1rem' }} onClick={checkOut}>🚪 Check Out</button>
+            )}
+            {today?.check_in_time && today?.check_out_time && (
+              <div style={{ padding:'14px 28px', background:'#d1fae5', borderRadius:10, color:'#065f46', fontWeight:600 }}>✓ Shift Complete</div>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* Monthly Summary */}
+      <div className="stats-grid" style={{ marginBottom:24 }}>
+        {[
+          { label:'Total Days', value:monthly.total_days||0, icon:'📅', bg:'#dbeafe' },
+          { label:'Present Days', value:monthly.present_days||0, icon:'✅', bg:'#d1fae5' },
+          { label:'Absent Days', value:monthly.absent_days||0, icon:'❌', bg:'#fee2e2' },
+          { label:'Leave Days', value:monthly.leave_days||0, icon:'🌴', bg:'#fef3c7' },
+          { label:'Avg Hours/Day', value:`${monthly.avg_hours||0}h`, icon:'⏱️', bg:'#ede9fe' },
+        ].map(c => (
+          <div className="stat-card" key={c.label}>
+            <div className="stat-icon" style={{ background:c.bg, fontSize:'1.4rem' }}>{c.icon}</div>
+            <div className="stat-info"><h3>{c.value}</h3><p>{c.label}</p></div>
+          </div>
+        ))}
+      </div>
+
+      {/* History Table */}
+      <div className="card" style={{ padding:20 }}>
+        <h3 style={{ marginBottom:14 }}>Attendance History</h3>
+        <div className="table-wrapper">
+          <table>
+            <thead><tr><th>Date</th><th>Check In</th><th>Check Out</th><th>Working Hrs</th><th>Status</th></tr></thead>
+            <tbody>
+              {history.length ? history.map(h => (
+                <tr key={h.id}>
+                  <td><strong>{fmt(h.attendance_date)}</strong></td>
+                  <td>{h.check_in_time ? fmtDateTime(h.check_in_time) : '—'}</td>
+                  <td>{h.check_out_time ? fmtDateTime(h.check_out_time) : '—'}</td>
+                  <td>{h.working_hours || 0} hrs</td>
+                  <td>{statusBadge(h.status)}</td>
+                </tr>
+              )) : <tr><td colSpan="5" style={{ textAlign:'center', padding:20 }}>No attendance records yet.</td></tr>}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ── STAFF SCHEDULE ──────────────────────────────────────────────
+function StaffSchedule() {
+  const [data, setData] = useState({ upcoming:[], thisWeek:[] });
+  const [error, setError] = useState('');
+  usePolling(() => API.get('/staff/schedule').then(r => setData(r.data)).catch(e => setError(apiError(e))));
+
+  const days = ['Mon','Tue','Wed','Thu','Fri','Sat','Sun'];
+  const week = data.thisWeek || [];
+
+  return (
+    <div className="page">
+      <div className="page-header"><div><h2 className="page-title">My Schedule</h2><p className="page-sub">Your weekly shift schedule and upcoming duty assignments.</p></div></div>
+      {error && <div className="alert alert-error">{error}</div>}
+
+      {/* This Week Calendar */}
+      <div className="card" style={{ padding:22, marginBottom:24 }}>
+        <h3 style={{ marginBottom:16 }}>This Week's Shifts</h3>
+        <div style={{ display:'grid', gridTemplateColumns:'repeat(7,1fr)', gap:8 }}>
+          {week.length ? week.map((s, i) => (
+            <div key={s.id || i} style={{ padding:12, borderRadius:10, background: s.is_day_off ? '#f0fdf4' : '#eff6ff', border:`1px solid ${s.is_day_off ? '#bbf7d0' : '#bfdbfe'}`, textAlign:'center', minHeight:90 }}>
+              <div style={{ fontSize:'.72rem', fontWeight:700, color:'var(--muted)', textTransform:'uppercase', marginBottom:4 }}>
+                {new Date(s.schedule_date).toLocaleDateString('en-IN', { weekday:'short' })}
+              </div>
+              <div style={{ fontSize:'.8rem', fontWeight:600, color:'var(--primary)', marginBottom:2 }}>
+                {new Date(s.schedule_date).getDate()}
+              </div>
+              {s.is_day_off ? (
+                <div style={{ fontSize:'.78rem', color:'#065f46', fontWeight:600, marginTop:4 }}>🌴 Day Off</div>
+              ) : (
+                <>
+                  <div style={{ fontSize:'.72rem', fontWeight:600, color:'#1e40af', marginTop:4 }}>{s.shift_name}</div>
+                  <div style={{ fontSize:'.7rem', color:'var(--muted)', marginTop:2 }}>{fmtTime(s.shift_start)} – {fmtTime(s.shift_end)}</div>
+                  <div style={{ fontSize:'.68rem', color:'var(--muted)', marginTop:2 }}>{s.assigned_area || ''}</div>
+                </>
+              )}
+            </div>
+          )) : days.map(d => (
+            <div key={d} style={{ padding:12, borderRadius:10, background:'#f8fafc', border:'1px solid var(--border)', textAlign:'center', minHeight:90 }}>
+              <div style={{ fontSize:'.72rem', fontWeight:700, color:'var(--muted)' }}>{d}</div>
+              <div style={{ fontSize:'.78rem', color:'var(--muted)', marginTop:8 }}>—</div>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      {/* Upcoming Shifts */}
+      <div className="card" style={{ padding:20 }}>
+        <h3 style={{ marginBottom:14 }}>Upcoming Shifts (Next 14 Days)</h3>
+        <div className="table-wrapper">
+          <table>
+            <thead><tr><th>Date</th><th>Day</th><th>Shift</th><th>Start</th><th>End</th><th>Department</th><th>Area</th><th>Type</th></tr></thead>
+            <tbody>
+              {data.upcoming?.length ? data.upcoming.map(s => (
+                <tr key={s.id}>
+                  <td><strong>{fmt(s.schedule_date)}</strong></td>
+                  <td>{new Date(s.schedule_date).toLocaleDateString('en-IN', { weekday:'long' })}</td>
+                  <td>{s.shift_name}</td>
+                  <td>{fmtTime(s.shift_start)}</td>
+                  <td>{fmtTime(s.shift_end)}</td>
+                  <td>{s.department || '—'}</td>
+                  <td>{s.assigned_area || '—'}</td>
+                  <td>{s.is_day_off ? <span className="badge badge-success">Day Off</span> : <span className="badge badge-info">Working</span>}</td>
+                </tr>
+              )) : <tr><td colSpan="8" style={{ textAlign:'center', padding:20 }}>No upcoming schedules.</td></tr>}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ── STAFF LEAVES ────────────────────────────────────────────────
+function StaffLeaves() {
+  const [data, setData] = useState({ leaves:[], balance:{} });
+  const [form, setForm] = useState({ leave_type:'Casual', start_date:'', end_date:'', reason:'' });
+  const [msg, setMsg] = useState('');
+  const [error, setError] = useState('');
+
+  const load = () => API.get('/staff/leaves').then(r => setData(r.data)).catch(e => setError(apiError(e)));
+  usePolling(load);
+
+  const submit = async (e) => {
+    e.preventDefault(); setMsg(''); setError('');
+    try {
+      await API.post('/staff/leaves', form);
+      setMsg('Leave request submitted successfully! Waiting for admin approval.');
+      setForm({ leave_type:'Casual', start_date:'', end_date:'', reason:'' });
+      load();
+    } catch (err) { setError(apiError(err)); }
+  };
+
+  const bal = data.balance || {};
+
+  return (
+    <div className="page">
+      <div className="page-header"><div><h2 className="page-title">Leave Requests</h2><p className="page-sub">Apply for leave and track your request status.</p></div></div>
+      {msg && <div className="alert alert-success">{msg}</div>}
+      {error && <div className="alert alert-error">{error}</div>}
+
+      {/* Leave Balance Cards */}
+      <div className="stats-grid" style={{ marginBottom:24 }}>
+        {[
+          { label:'Casual Leave Available', value:bal.casual_leave_balance??12, total:12, icon:'🗓️', bg:'#dbeafe' },
+          { label:'Sick Leave Available', value:bal.sick_leave_balance??10, total:10, icon:'🏥', bg:'#d1fae5' },
+          { label:'Emergency Leave Available', value:bal.emergency_leave_balance??5, total:5, icon:'🚨', bg:'#fef3c7' },
+        ].map(c => (
+          <div className="stat-card" key={c.label}>
+            <div className="stat-icon" style={{ background:c.bg, fontSize:'1.4rem' }}>{c.icon}</div>
+            <div className="stat-info"><h3>{c.value}<span style={{ fontSize:'.9rem', color:'var(--muted)' }}>/{c.total}</span></h3><p>{c.label}</p></div>
+          </div>
+        ))}
+      </div>
+
+      {/* Apply Form */}
+      <form className="card" style={{ padding:24, marginBottom:24 }} onSubmit={submit}>
+        <h3 style={{ marginBottom:16 }}>Apply for Leave</h3>
+        <div className="form-grid">
+          <div className="form-group">
+            <label>Leave Type *</label>
+            <select value={form.leave_type} onChange={e => setForm({ ...form, leave_type:e.target.value })}>
+              {['Casual','Sick','Emergency','Other'].map(t => <option key={t}>{t}</option>)}
+            </select>
+          </div>
+          <div className="form-group">
+            <label>Start Date *</label>
+            <input type="date" required value={form.start_date} onChange={e => setForm({ ...form, start_date:e.target.value })} />
+          </div>
+          <div className="form-group">
+            <label>End Date *</label>
+            <input type="date" required value={form.end_date} onChange={e => setForm({ ...form, end_date:e.target.value })} min={form.start_date} />
+          </div>
+          <div className="form-group" style={{ gridColumn:'1/-1' }}>
+            <label>Reason *</label>
+            <textarea required rows="3" placeholder="Describe the reason for your leave request..." value={form.reason} onChange={e => setForm({ ...form, reason:e.target.value })} />
+          </div>
+          {form.start_date && form.end_date && (
+            <div style={{ gridColumn:'1/-1', background:'#eff6ff', borderRadius:8, padding:'10px 14px', fontSize:'.88rem', color:'#1e40af' }}>
+              📅 Duration: <strong>{Math.ceil((new Date(form.end_date)-new Date(form.start_date))/(1000*60*60*24))+1} day(s)</strong>
+            </div>
+          )}
+          <div><button className="btn btn-primary">Submit Leave Request</button></div>
+        </div>
+      </form>
+
+      {/* Leave History */}
+      <div className="card" style={{ padding:20 }}>
+        <h3 style={{ marginBottom:14 }}>Leave Request History</h3>
+        <div className="table-wrapper">
+          <table>
+            <thead><tr><th>Type</th><th>From</th><th>To</th><th>Days</th><th>Reason</th><th>Status</th><th>Admin Remarks</th><th>Applied On</th></tr></thead>
+            <tbody>
+              {data.leaves?.length ? data.leaves.map(l => (
+                <tr key={l.id}>
+                  <td><span className="badge badge-info">{l.leave_type}</span></td>
+                  <td>{fmt(l.start_date)}</td>
+                  <td>{fmt(l.end_date)}</td>
+                  <td><strong>{l.total_days}</strong></td>
+                  <td style={{ maxWidth:180, fontSize:'.85rem' }}>{l.reason}</td>
+                  <td>{statusBadge(l.status)}</td>
+                  <td style={{ fontSize:'.85rem', color:'var(--muted)' }}>{l.admin_remarks || '—'}</td>
+                  <td style={{ fontSize:'.82rem' }}>{fmt(l.applied_at)}</td>
+                </tr>
+              )) : <tr><td colSpan="8" style={{ textAlign:'center', padding:20 }}>No leave requests yet.</td></tr>}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ── STAFF SALARY ────────────────────────────────────────────────
+function StaffSalary() {
+  const [data, setData] = useState(null);
+  const [error, setError] = useState('');
+  useEffect(() => { API.get('/staff/salary').then(r => setData(r.data)).catch(e => setError(apiError(e))); }, []);
+
+  const cur = data?.current;
+  const history = data?.history || [];
+
+  return (
+    <div className="page">
+      <div className="page-header"><div><h2 className="page-title">Salary & Payslips</h2><p className="page-sub">View your salary details and payment history. Contact Admin for changes.</p></div></div>
+      {error && <div className="alert alert-error">{error}</div>}
+
+      {cur ? (
+        <>
+          {/* Current Month Payslip */}
+          <div className="card printable-payslip" style={{ padding:28, marginBottom:24 }}>
+            <div style={{ display:'flex', justifyContent:'space-between', alignItems:'flex-start', marginBottom:20, flexWrap:'wrap', gap:12 }}>
+              <div>
+                <h3 style={{ fontSize:'1.2rem', color:'var(--primary)' }}>Current Month Payslip</h3>
+                <p style={{ color:'var(--muted)', fontSize:'.85rem' }}>Period: {cur.month} • MediConnect Hospital Management</p>
+              </div>
+              <div style={{ textAlign:'right', display:'flex', flexDirection:'column', alignItems:'flex-end', gap:6 }}>
+                <div>{statusBadge(cur.payment_status)}</div>
+                {cur.payment_date && <div style={{ fontSize:'.82rem', color:'var(--muted)' }}>Paid on: {fmt(cur.payment_date)}</div>}
+                <button
+                  type="button"
+                  className="btn btn-outline btn-sm no-print"
+                  onClick={() => window.print()}
+                  style={{ marginTop:4, display:'inline-flex', alignItems:'center', gap:6 }}
+                  title="Download or Print Payslip"
+                >
+                  🖨️ Download / Print Payslip
+                </button>
+              </div>
+            </div>
+
+            <div style={{ display:'grid', gridTemplateColumns:'repeat(auto-fit,minmax(220px,1fr))', gap:16, marginBottom:20 }}>
+              <div style={{ background:'#f0f9ff', borderRadius:10, padding:16 }}>
+                <h4 style={{ color:'#0369a1', marginBottom:12, fontSize:'.9rem', textTransform:'uppercase', letterSpacing:'.05em' }}>Earnings</h4>
+                {[['Basic Salary', cur.basic_salary], ['HRA', cur.hra], ['Transport Allowance', cur.transport_allowance], ['Medical Allowance', cur.medical_allowance]].map(([k,v]) => (
+                  <div key={k} style={{ display:'flex', justifyContent:'space-between', marginBottom:8, fontSize:'.9rem' }}>
+                    <span style={{ color:'var(--muted)' }}>{k}</span><strong>₹{Number(v||0).toLocaleString('en-IN')}</strong>
+                  </div>
+                ))}
+                <div style={{ borderTop:'1px solid #bae6fd', paddingTop:8, marginTop:4, display:'flex', justifyContent:'space-between', fontWeight:700, color:'#0369a1' }}>
+                  <span>Total Earnings</span>
+                  <span>₹{Number((cur.basic_salary||0)+(cur.hra||0)+(cur.transport_allowance||0)+(cur.medical_allowance||0)).toLocaleString('en-IN')}</span>
+                </div>
+              </div>
+
+              <div style={{ background:'#fff7f0', borderRadius:10, padding:16 }}>
+                <h4 style={{ color:'#c2410c', marginBottom:12, fontSize:'.9rem', textTransform:'uppercase', letterSpacing:'.05em' }}>Deductions</h4>
+                {[['PF Deduction', cur.pf_deduction], ['Tax Deduction', cur.tax_deduction], ['Other Deductions', cur.other_deductions]].map(([k,v]) => (
+                  <div key={k} style={{ display:'flex', justifyContent:'space-between', marginBottom:8, fontSize:'.9rem' }}>
+                    <span style={{ color:'var(--muted)' }}>{k}</span><strong style={{ color:'#c2410c' }}>₹{Number(v||0).toLocaleString('en-IN')}</strong>
+                  </div>
+                ))}
+                <div style={{ borderTop:'1px solid #fed7aa', paddingTop:8, marginTop:4, display:'flex', justifyContent:'space-between', fontWeight:700, color:'#c2410c' }}>
+                  <span>Total Deductions</span>
+                  <span>₹{Number((cur.pf_deduction||0)+(cur.tax_deduction||0)+(cur.other_deductions||0)).toLocaleString('en-IN')}</span>
+                </div>
+              </div>
+
+              <div style={{ background:'linear-gradient(135deg,#0a3d62,#1a6fa8)', borderRadius:10, padding:20, color:'#fff', display:'flex', flexDirection:'column', justifyContent:'center', alignItems:'center' }}>
+                <div style={{ fontSize:'.85rem', color:'rgba(255,255,255,.75)', marginBottom:6 }}>Net Salary</div>
+                <div style={{ fontSize:'2.2rem', fontWeight:700, fontFamily:'DM Serif Display,serif' }}>₹{Number(cur.net_salary||0).toLocaleString('en-IN')}</div>
+                <div style={{ fontSize:'.8rem', color:'rgba(255,255,255,.65)', marginTop:4 }}>Take-home pay</div>
+              </div>
+            </div>
+          </div>
+        </>
+      ) : (
+        <div className="card" style={{ padding:32, textAlign:'center', marginBottom:24 }}>
+          <div style={{ fontSize:'3rem', marginBottom:12 }}>💰</div>
+          <p style={{ color:'var(--muted)' }}>No salary record found for the current month. Please contact HR/Admin.</p>
+        </div>
+      )}
+
+      {/* Salary History */}
+      <div className="card" style={{ padding:20 }}>
+        <h3 style={{ marginBottom:14 }}>Payment History</h3>
+        <div className="table-wrapper">
+          <table>
+            <thead><tr><th>Month</th><th>Basic</th><th>HRA</th><th>Allowances</th><th>Deductions</th><th>Net Salary</th><th>Payment Date</th><th>Status</th></tr></thead>
+            <tbody>
+              {history.length ? history.map(h => (
+                <tr key={h.id}>
+                  <td><strong>{h.month}</strong></td>
+                  <td>₹{Number(h.basic_salary||0).toLocaleString('en-IN')}</td>
+                  <td>₹{Number(h.hra||0).toLocaleString('en-IN')}</td>
+                  <td>₹{Number((h.transport_allowance||0)+(h.medical_allowance||0)).toLocaleString('en-IN')}</td>
+                  <td>₹{Number((h.pf_deduction||0)+(h.tax_deduction||0)+(h.other_deductions||0)).toLocaleString('en-IN')}</td>
+                  <td><strong>₹{Number(h.net_salary||0).toLocaleString('en-IN')}</strong></td>
+                  <td>{h.payment_date ? fmt(h.payment_date) : '—'}</td>
+                  <td>{statusBadge(h.payment_status)}</td>
+                </tr>
+              )) : <tr><td colSpan="8" style={{ textAlign:'center', padding:20 }}>No salary records found.</td></tr>}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ── STAFF NOTIFICATIONS ─────────────────────────────────────────
+function StaffNotifications() {
+  const [notifs, setNotifs] = useState([]);
+  const [error, setError] = useState('');
+
+  const load = () => API.get('/staff/notifications').then(r => setNotifs(r.data)).catch(e => setError(apiError(e)));
+  usePolling(load);
+
+  const markRead = async (id) => {
+    try { await API.put(`/staff/notifications/${id}/read`); load(); } catch (e) { setError(apiError(e)); }
+  };
+  const markAll = async () => {
+    try { await API.put('/staff/notifications/read-all'); load(); } catch (e) { setError(apiError(e)); }
+  };
+
+  const unread = notifs.filter(n => !n.is_read).length;
+  const typeIcon = { shift:'📅', leave:'🌴', task:'✅', attendance:'📋', announcement:'📢', general:'🔔' };
+
+  return (
+    <div className="page">
+      <div className="page-header">
+        <div>
+          <h2 className="page-title">Notifications</h2>
+          <p className="page-sub">{unread} unread notification{unread !== 1 ? 's' : ''}</p>
+        </div>
+        {unread > 0 && <button className="btn btn-outline" onClick={markAll}>✓ Mark All Read</button>}
+      </div>
+      {error && <div className="alert alert-error">{error}</div>}
+
+      <div style={{ display:'grid', gap:12 }}>
+        {notifs.length ? notifs.map(n => (
+          <div key={n.id} className="card" style={{ padding:'16px 20px', display:'flex', gap:14, alignItems:'flex-start', borderLeft:`4px solid ${n.is_read ? 'var(--border)' : 'var(--accent)'}`, opacity: n.is_read ? 0.75 : 1 }}>
+            <div style={{ fontSize:'1.5rem', flexShrink:0 }}>{typeIcon[n.type] || '🔔'}</div>
+            <div style={{ flex:1 }}>
+              <div style={{ display:'flex', justifyContent:'space-between', alignItems:'flex-start', gap:8 }}>
+                <strong style={{ color: n.is_read ? 'var(--muted)' : 'var(--text)' }}>{n.title}</strong>
+                <span style={{ fontSize:'.78rem', color:'var(--muted)', whiteSpace:'nowrap' }}>{fmtDateTime(n.created_at)}</span>
+              </div>
+              <p style={{ fontSize:'.88rem', color:'var(--muted)', marginTop:4 }}>{n.message}</p>
+              {!n.is_read && <span className="badge badge-info" style={{ marginTop:6, fontSize:'.72rem' }}>New</span>}
+            </div>
+            {!n.is_read && (
+              <button className="btn btn-outline btn-sm" onClick={() => markRead(n.id)} style={{ flexShrink:0 }}>Mark Read</button>
+            )}
+          </div>
+        )) : (
+          <div className="card" style={{ padding:40, textAlign:'center' }}>
+            <div style={{ fontSize:'3rem', marginBottom:12 }}>🔔</div>
+            <p style={{ color:'var(--muted)' }}>No notifications yet.</p>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+// ── STAFF PROFILE (enhanced) ────────────────────────────────────
+function StaffProfile() {
+  const [profile, setProfile] = useState(null);
+  const [form, setForm] = useState({ mobile:'', address:'', emergency_contact:'' });
+  const [password, setPassword] = useState({ current_password:'', new_password:'', confirm_password:'' });
+  const [msg, setMsg] = useState('');
+  const [error, setError] = useState('');
+  const [showPass, setShowPass] = useState(false);
+
+  useEffect(() => {
+    API.get('/staff/profile').then(({ data }) => {
+      const acc = data.account || {};
+      const st = data.staff || {};
+      setProfile({ ...acc, ...st });
+      setForm({ mobile: acc.mobile || st.phone || '', address: acc.address || '', emergency_contact: acc.emergency_contact || '' });
+    }).catch(e => setError(apiError(e)));
+  }, []);
+
+  const save = async (e) => {
+    e.preventDefault(); setMsg(''); setError('');
+    try { await API.put('/staff/profile', form); setMsg('Profile updated successfully.'); }
+    catch (e) { setError(apiError(e)); }
+  };
+
+  const changePwd = async (e) => {
+    e.preventDefault(); setMsg(''); setError('');
+    if (password.new_password !== password.confirm_password) { setError('New password and confirm password do not match.'); return; }
+    try { const r = await API.put('/staff/profile/password', password); setMsg(r.data.message); setPassword({ current_password:'', new_password:'', confirm_password:'' }); }
+    catch (e) { setError(apiError(e)); }
+  };
+
+  const p = profile || {};
+
+  return (
+    <div className="page">
+      <div className="page-header"><div><h2 className="page-title">My Profile</h2><p className="page-sub">View and update your personal information.</p></div></div>
+      {msg && <div className="alert alert-success">{msg}</div>}
+      {error && <div className="alert alert-error">{error}</div>}
+
+      {/* Profile Card */}
+      <div className="card" style={{ padding:28, marginBottom:24, display:'flex', flexWrap:'wrap', gap:24, alignItems:'center' }}>
+        <div style={{ width:80, height:80, borderRadius:'50%', background:'linear-gradient(135deg,#0a3d62,#1a6fa8)', display:'flex', alignItems:'center', justifyContent:'center', fontSize:'2rem', color:'#fff', fontFamily:'DM Serif Display,serif', flexShrink:0 }}>
+          {(p.name || p.full_name || 'S').charAt(0)}
+        </div>
+        <div>
+          <h3 style={{ fontSize:'1.4rem', color:'var(--primary)', marginBottom:4 }}>{p.name || p.full_name || '—'}</h3>
+          <div style={{ display:'flex', flexWrap:'wrap', gap:12, fontSize:'.88rem', color:'var(--muted)' }}>
+            <span>🪪 {p.staff_code || p.user_code || '—'}</span>
+            <span>• 🏷️ {p.role || p.designation || 'Staff'}</span>
+            <span>• 📧 {p.email || '—'}</span>
+            <span>• 📱 {p.mobile || p.phone || '—'}</span>
+          </div>
+          <div style={{ display:'flex', flexWrap:'wrap', gap:12, fontSize:'.88rem', color:'var(--muted)', marginTop:6 }}>
+            <span>🏥 {p.assigned_area || '—'}</span>
+            <span>• ⏰ {p.shift || '—'}</span>
+            <span>• 📅 Joined: {p.joining_date ? fmt(p.joining_date) : '—'}</span>
+          </div>
+        </div>
+      </div>
+
+      {/* Employee Details */}
+      <div className="card" style={{ padding:24, marginBottom:24 }}>
+        <h3 style={{ marginBottom:16 }}>Employee Information</h3>
+        <div style={{ display:'grid', gridTemplateColumns:'repeat(auto-fit,minmax(220px,1fr))', gap:16 }}>
+          {[
+            ['Employee ID', p.staff_code || p.user_code || '—'],
+            ['Full Name', p.name || p.full_name || '—'],
+            ['Gender', p.gender || 'Not specified'],
+            ['Date of Birth', p.dob ? fmt(p.dob) : 'Not specified'],
+            ['Email', p.email || '—'],
+            ['Phone Number', p.mobile || p.phone || '—'],
+            ['Designation', p.designation || p.role || '—'],
+            ['Department', p.department_name || p.assigned_area || 'General'],
+            ['Shift', p.shift || 'Standard (09:00 - 17:00)'],
+            ['Assigned Area', p.assigned_area || '—'],
+            ['Joining Date', p.joining_date ? fmt(p.joining_date) : '—'],
+            ['Emergency Contact', p.emergency_contact || '—'],
+            ['Address', p.address || '—'],
+          ].map(([k,v]) => (
+            <div key={k}>
+              <div style={{ fontSize:'.78rem', fontWeight:600, color:'var(--muted)', textTransform:'uppercase', letterSpacing:'.05em', marginBottom:4 }}>{k}</div>
+              <div style={{ fontWeight:500 }}>{v}</div>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      {/* Edit Form */}
+      <form className="card" style={{ padding:24, marginBottom:24 }} onSubmit={save}>
+        <h3 style={{ marginBottom:16 }}>Edit Personal Info</h3>
+        <div className="form-grid">
+          <div className="form-group">
+            <label>Mobile Number</label>
+            <input type="tel" value={form.mobile} onChange={e => setForm({ ...form, mobile:e.target.value })} placeholder="Your mobile number" />
+          </div>
+          <div className="form-group">
+            <label>Emergency Contact</label>
+            <input type="tel" value={form.emergency_contact} onChange={e => setForm({ ...form, emergency_contact:e.target.value })} placeholder="Emergency contact number" />
+          </div>
+          <div className="form-group" style={{ gridColumn:'1/-1' }}>
+            <label>Address</label>
+            <input value={form.address} onChange={e => setForm({ ...form, address:e.target.value })} placeholder="Your residential address" />
+          </div>
+          <div><button className="btn btn-primary">Save Changes</button></div>
+        </div>
+      </form>
+
+      {/* Change Password */}
+      <form className="card" style={{ padding:24 }} onSubmit={changePwd}>
+        <h3 style={{ marginBottom:16 }}>Change Password</h3>
+        <div className="form-grid">
+          <div className="form-group">
+            <label>Current Password</label>
+            <input required type={showPass ? 'text' : 'password'} value={password.current_password} onChange={e => setPassword({ ...password, current_password:e.target.value })} />
+          </div>
+          <div className="form-group">
+            <label>New Password</label>
+            <input required type={showPass ? 'text' : 'password'} value={password.new_password} onChange={e => setPassword({ ...password, new_password:e.target.value })} placeholder="Min 8 chars, upper/lower/number" />
+          </div>
+          <div className="form-group">
+            <label>Confirm New Password</label>
+            <input required type={showPass ? 'text' : 'password'} value={password.confirm_password} onChange={e => setPassword({ ...password, confirm_password:e.target.value })} />
+          </div>
+          <div style={{ display:'flex', gap:12, alignItems:'center' }}>
+            <button className="btn btn-primary">Update Password</button>
+            <button type="button" className="btn btn-outline" onClick={() => setShowPass(!showPass)}>{showPass ? 'Hide' : 'Show'} Passwords</button>
+          </div>
+        </div>
+      </form>
+    </div>
+  );
+}
+
+
+
+function StaffTasks() {
+  const [tasks, setTasks] = useState([]);
+  const [filter, setFilter] = useState('All');
+  const [form, setForm] = useState({
+    title: '',
+    category: 'General Duty',
+    priority: 'Medium',
+    due_date: new Date().toISOString().split('T')[0],
+    description: '',
+  });
+  const [message, setMessage] = useState('');
+  const [error, setError] = useState('');
+
+  const load = () => getStaffTasks().then((r) => setTasks(r.data)).catch((e) => setError(apiError(e)));
+  usePolling(load);
+
+  const updateStatus = async (task, newStatus) => {
+    let notes = task.completion_notes || '';
+    if (newStatus === 'Completed') {
+      const input = window.prompt('Enter completion notes / observations:', notes || 'Duty task completed successfully.');
+      if (input === null) return;
+      notes = input;
+    }
+    try {
+      await updateStaffTask(task.id, { status: newStatus, completion_notes: notes });
+      setMessage(`Task "${task.title}" updated to ${newStatus}.`);
+      load();
+    } catch (e) {
+      setError(apiError(e));
+    }
+  };
+
+  const submit = async (e) => {
+    e.preventDefault();
+    setMessage(''); setError('');
+    try {
+      await createStaffTask(form);
+      setMessage('Duty task logged successfully.');
+      setForm({
+        title: '',
+        category: 'General Duty',
+        priority: 'Medium',
+        due_date: new Date().toISOString().split('T')[0],
+        description: '',
+      });
+      load();
+    } catch (err) {
+      setError(apiError(err));
+    }
+  };
+
+  const filtered = filter === 'All' ? tasks : tasks.filter((t) => t.status === filter);
+
+  return (
+    <div className="page">
+      <div className="page-header">
+        <div>
+          <h2 className="page-title">My Duties & Tasks</h2>
+          <p className="page-sub">Track daily ward assignments, care duties, sanitization, and security logs.</p>
+        </div>
+      </div>
+
+      {message && <div className="alert alert-success">{message}</div>}
+      {error && <div className="alert alert-error">{error}</div>}
+
+      <form className="card" style={{ padding: '22px', marginBottom: '24px' }} onSubmit={submit}>
+        <h3 style={{ marginBottom: '16px' }}>Log New Duty / Task</h3>
+        <div className="form-grid">
+          <div className="form-group">
+            <label>Duty Title *</label>
+            <input required placeholder="e.g. Ward 4 Sanitization, Patient vitals check..." value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} />
+          </div>
+          <div className="form-group">
+            <label>Category</label>
+            <select value={form.category} onChange={(e) => setForm({ ...form, category: e.target.value })}>
+              {['Patient Care', 'Sanitization', 'Patient Transport', 'Security & Access', 'Equipment Supply', 'Bio-Waste', 'General Duty'].map((c) => (
+                <option key={c}>{c}</option>
+              ))}
+            </select>
+          </div>
+          <div className="form-group">
+            <label>Priority</label>
+            <select value={form.priority} onChange={(e) => setForm({ ...form, priority: e.target.value })}>
+              {['Low', 'Medium', 'High', 'Urgent'].map((p) => (
+                <option key={p}>{p}</option>
+              ))}
+            </select>
+          </div>
+          <div className="form-group">
+            <label>Due Date</label>
+            <input type="date" value={form.due_date} onChange={(e) => setForm({ ...form, due_date: e.target.value })} />
+          </div>
+          <div className="form-group" style={{ gridColumn: '1/-1' }}>
+            <label>Notes / Description</label>
+            <textarea rows="2" placeholder="Details or special instructions..." value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} />
+          </div>
+          <div>
+            <button className="btn btn-primary">Add Duty Log</button>
+          </div>
+        </div>
+      </form>
+
+      <div className="card" style={{ padding: '20px' }}>
+        <div style={{ marginBottom: '16px', display: 'flex', gap: '8px' }}>
+          {['All', 'Pending', 'In Progress', 'Completed'].map((s) => (
+            <button key={s} className={`btn btn-sm ${filter === s ? 'btn-primary' : 'btn-outline'}`} onClick={() => setFilter(s)}>
+              {s}
+            </button>
+          ))}
+        </div>
+
+        <div className="table-wrapper">
+          <table>
+            <thead>
+              <tr>
+                <th>Title & Description</th>
+                <th>Category</th>
+                <th>Priority</th>
+                <th>Due Date</th>
+                <th>Status</th>
+                <th>Observations / Notes</th>
+                <th>Update Status</th>
+              </tr>
+            </thead>
+            <tbody>
+              {filtered.length ? (
+                filtered.map((t) => (
+                  <tr key={t.id}>
+                    <td>
+                      <strong>{t.title}</strong>
+                      {t.description && <div style={{ fontSize: '.8rem', color: 'var(--muted)', marginTop: 2 }}>{t.description}</div>}
+                    </td>
+                    <td><span className="badge badge-info">{t.category}</span></td>
+                    <td>
+                      <span className={`badge ${t.priority === 'Urgent' ? 'badge-danger' : t.priority === 'High' ? 'badge-warning' : 'badge-info'}`}>
+                        {t.priority}
+                      </span>
+                    </td>
+                    <td style={{ fontSize: '.85rem' }}>{t.due_date ? fmt(t.due_date) : '—'}</td>
+                    <td>{statusBadge(t.status)}</td>
+                    <td style={{ fontSize: '.82rem', color: 'var(--muted)' }}>{t.completion_notes || '—'}</td>
+                    <td>
+                      <div style={{ display: 'flex', gap: '6px', alignItems: 'center' }}>
+                        {t.status !== 'Pending' && (
+                          <button
+                            type="button"
+                            className="btn btn-outline btn-sm"
+                            style={{ fontSize: '.72rem', padding: '3px 8px' }}
+                            onClick={() => updateStatus(t, 'Pending')}
+                          >
+                            Pending
+                          </button>
+                        )}
+                        {t.status !== 'In Progress' && (
+                          <button
+                            type="button"
+                            className="btn btn-outline btn-sm"
+                            style={{ fontSize: '.72rem', padding: '3px 8px' }}
+                            onClick={() => updateStatus(t, 'In Progress')}
+                          >
+                            In Progress
+                          </button>
+                        )}
+                        {t.status !== 'Completed' && (
+                          <button
+                            type="button"
+                            className="btn btn-primary btn-sm"
+                            style={{ fontSize: '.72rem', padding: '3px 8px' }}
+                            onClick={() => updateStatus(t, 'Completed')}
+                          >
+                            Complete
+                          </button>
+                        )}
+                      </div>
+                    </td>
+                  </tr>
+                ))
+              ) : (
+                <tr>
+                  <td colSpan="7" style={{ textAlign: 'center', padding: '24px' }}>No duties matching this status.</td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function StaffComplaints() {
+  const [complaints, setComplaints] = useState([]);
+  const [message, setMessage] = useState('');
+  const [error, setError] = useState('');
+
+  const load = () => getStaffComplaints().then((r) => setComplaints(r.data)).catch((e) => setError(apiError(e)));
+  usePolling(load);
+
+  const resolve = async (c) => {
+    const notes = window.prompt('Enter action taken / resolution notes:', c.resolution_notes || 'Resolved.');
+    if (notes === null) return;
+    try {
+      await updateStaffComplaint(c.id, { status: 'Resolved', resolution_notes: notes });
+      setMessage(`Ticket #${c.complaint_number || c.id} marked as Resolved.`);
+      load();
+    } catch (e) {
+      setError(apiError(e));
+    }
+  };
+
+  return (
+    <div className="page">
+      <div className="page-header">
+        <div>
+          <h2 className="page-title">Assigned Tickets & Complaints</h2>
+          <p className="page-sub">Work orders and complaints assigned to you by Hospital Administration.</p>
+        </div>
+      </div>
+      {message && <div className="alert alert-success">{message}</div>}
+      {error && <div className="alert alert-error">{error}</div>}
+
+      <div className="card" style={{ padding: '20px' }}>
+        <div className="table-wrapper">
+          <table>
+            <thead>
+              <tr>
+                <th>Ticket #</th>
+                <th>Doctor</th>
+                <th>Title</th>
+                <th>Category</th>
+                <th>Priority</th>
+                <th>Status</th>
+                <th>Action Taken</th>
+                <th>Action</th>
+              </tr>
+            </thead>
+            <tbody>
+              {complaints.length ? (
+                complaints.map((c) => (
+                  <tr key={c.id}>
+                    <td><strong>{c.complaint_number || `#${c.id}`}</strong></td>
+                    <td>{c.doctor_name}</td>
+                    <td>
+                      <strong>{c.title}</strong>
+                      <div style={{ fontSize: '.8rem', color: 'var(--muted)' }}>{c.description}</div>
+                    </td>
+                    <td><span className="badge badge-info">{c.category}</span></td>
+                    <td><span className={`badge ${c.priority === 'Critical' ? 'badge-danger' : 'badge-warning'}`}>{c.priority}</span></td>
+                    <td><span className={`badge ${c.status === 'Resolved' ? 'badge-success' : 'badge-warning'}`}>{c.status}</span></td>
+                    <td>{c.resolution_notes || c.admin_response || '-'}</td>
+                    <td>
+                      {c.status !== 'Resolved' ? (
+                        <button className="btn btn-primary btn-sm" onClick={() => resolve(c)}>
+                          Resolve
+                        </button>
+                      ) : (
+                        <span style={{ color: 'var(--success)', fontWeight: 600 }}>Resolved</span>
+                      )}
+                    </td>
+                  </tr>
+                ))
+              ) : (
+                <tr>
+                  <td colSpan="8" style={{ textAlign: 'center', padding: '24px' }}>No pending tickets assigned to you.</td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function StaffRoster() {
+  const [roster, setRoster] = useState([]);
+  const [filter, setFilter] = useState('All');
+  const [error, setError] = useState('');
+
+  usePolling(() => getStaffRoster().then((r) => setRoster(r.data)).catch((e) => setError(apiError(e))));
+
+  const roles = ['All', 'Nurse', 'Cleaning Staff', 'Security Guard', 'Ward Boy'];
+  const filtered = filter === 'All' ? roster : roster.filter((s) => s.role === filter);
+
+  return (
+    <div className="page">
+      <div className="page-header">
+        <div>
+          <h2 className="page-title">Hospital Duty Roster</h2>
+          <p className="page-sub">Duty schedules, shifts, and assigned hospital wards across all staff.</p>
+        </div>
+      </div>
+      {error && <div className="alert alert-error">{error}</div>}
+
+      <div className="card" style={{ padding: '20px' }}>
+        <div style={{ marginBottom: '16px', display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+          {roles.map((r) => (
+            <button key={r} className={`btn btn-sm ${filter === r ? 'btn-primary' : 'btn-outline'}`} onClick={() => setFilter(r)}>
+              {r}
+            </button>
+          ))}
+        </div>
+
+        <div className="table-wrapper">
+          <table>
+            <thead>
+              <tr>
+                <th>Code</th>
+                <th>Staff Name</th>
+                <th>Role</th>
+                <th>Shift</th>
+                <th>Assigned Ward / Area</th>
+                <th>Phone</th>
+                <th>Status</th>
+              </tr>
+            </thead>
+            <tbody>
+              {filtered.map((s) => (
+                <tr key={s.id}>
+                  <td><strong>{s.staff_code}</strong></td>
+                  <td><strong>{s.name}</strong></td>
+                  <td>
+                    <span className="badge badge-info" style={{ fontWeight: 600 }}>
+                      {s.role}
+                    </span>
+                  </td>
+                  <td>{s.shift || 'Standard'}</td>
+                  <td>{s.assigned_area || '-'}</td>
+                  <td>{s.phone || '-'}</td>
+                  <td>
+                    <span className={`badge ${s.status === 'Active' ? 'badge-success' : 'badge-danger'}`}>
+                      {s.status}
+                    </span>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function StaffDirectory() {
+  const [data, setData] = useState({ doctors: [], departments: [] });
+  const [error, setError] = useState('');
+
+  usePolling(() => getStaffDirectory().then((r) => setData(r.data)).catch((e) => setError(apiError(e))));
+
+  return (
+    <div className="page">
+      <div className="page-header">
+        <div>
+          <h2 className="page-title">Hospital Directory</h2>
+          <p className="page-sub">Doctor on-call numbers and department extensions for fast coordination.</p>
+        </div>
+      </div>
+      {error && <div className="alert alert-error">{error}</div>}
+
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: '24px' }}>
+        <div className="card" style={{ padding: '20px' }}>
+          <h3 style={{ marginBottom: '16px' }}>On-Duty Doctors</h3>
+          <div className="table-wrapper">
+            <table>
+              <thead>
+                <tr>
+                  <th>Doctor</th>
+                  <th>Specialization</th>
+                  <th>Department</th>
+                  <th>Contact</th>
+                </tr>
+              </thead>
+              <tbody>
+                {data.doctors.map((d) => (
+                  <tr key={d.id}>
+                    <td><strong>{d.name}</strong></td>
+                    <td>{d.specialization}</td>
+                    <td>{d.department_name}</td>
+                    <td><strong>{d.phone || '-'}</strong></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div className="card" style={{ padding: '20px' }}>
+          <h3 style={{ marginBottom: '16px' }}>Department Extensions</h3>
+          <div className="table-wrapper">
+            <table>
+              <thead>
+                <tr>
+                  <th>Department</th>
+                  <th>Head</th>
+                  <th>Phone / Ext</th>
+                </tr>
+              </thead>
+              <tbody>
+                {data.departments.map((dept) => (
+                  <tr key={dept.id}>
+                    <td><strong>{dept.name}</strong></td>
+                    <td>{dept.head_name || '-'}</td>
+                    <td><strong>{dept.phone || '-'}</strong></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function Protected({ role, sessions, onLogout, children }) {
   const session = sessions[role];
   if (!session || !session.user || session.user.role !== role) {
@@ -967,19 +3035,24 @@ function AppShell() {
   const admin = (child) => <Protected role="Admin" sessions={sessions} onLogout={handleLogout}>{child}</Protected>;
   const doctor = (child) => <Protected role="Doctor" sessions={sessions} onLogout={handleLogout}>{child}</Protected>;
   const patient = (child) => <Protected role="Patient" sessions={sessions} onLogout={handleLogout}>{child}</Protected>;
+  const staff = (child) => <Protected role="Staff" sessions={sessions} onLogout={handleLogout}>{child}</Protected>;
 
   const path = window.location.pathname;
   let activeRole = 'Patient';
   if (path.startsWith('/admin')) activeRole = 'Admin';
   else if (path.startsWith('/doctor')) activeRole = 'Doctor';
-  const activeSession = sessions[activeRole] || sessions.Admin || sessions.Doctor || sessions.Patient;
+  else if (path.startsWith('/staff')) activeRole = 'Staff';
+  const activeSession = sessions[activeRole] || sessions.Admin || sessions.Doctor || sessions.Staff || sessions.Patient;
   const home = activeSession?.user ? `/${activeSession.user.role.toLowerCase()}/dashboard` : '/patient/login';
 
   return <Routes>
     <Route path="/" element={<Navigate to={home} replace />} />
+    <Route path="/login" element={<Navigate to="/patient/login" replace />} />
+    <Route path="/register" element={<Navigate to="/patient/register" replace />} />
     <Route path="/admin/login" element={<LoginPage role="Admin" onAuth={handleAuth} />} />
     <Route path="/doctor/login" element={<LoginPage role="Doctor" onAuth={handleAuth} />} />
     <Route path="/patient/login" element={<LoginPage role="Patient" onAuth={handleAuth} />} />
+    <Route path="/staff/login" element={<LoginPage role="Staff" onAuth={handleAuth} />} />
     <Route path="/patient/register" element={<PatientRegister onAuth={handleAuth} />} />
     <Route path="/admin/dashboard" element={admin(<DashboardPage role="Admin" />)} />
     <Route path="/admin/users" element={admin(<ResourceTable title="User Accounts" load={() => getAdminResource('users')} />)} />
@@ -990,6 +3063,10 @@ function AppShell() {
     <Route path="/admin/departments" element={admin(<Departments />)} />
     <Route path="/admin/billing" element={admin(<Billing />)} />
     <Route path="/admin/staff" element={admin(<AdminStaff />)} />
+    <Route path="/admin/staff-schedule" element={admin(<AdminStaffSchedule />)} />
+    <Route path="/admin/staff-attendance" element={admin(<AdminStaffAttendance />)} />
+    <Route path="/admin/staff-leaves" element={admin(<AdminStaffLeaves />)} />
+    <Route path="/admin/staff-salaries" element={admin(<AdminStaffSalaries />)} />
     <Route path="/admin/salaries" element={admin(<AdminSalaries />)} />
     <Route path="/admin/complaints" element={admin(<AdminComplaints />)} />
     <Route path="/admin/feedback" element={admin(<AdminFeedback />)} />
@@ -1008,6 +3085,18 @@ function AppShell() {
     {['appointments','prescriptions','reports','bills','feedback'].map((section) => <Route key={section} path={`/patient/${section}`} element={patient(<PatientWorkspace section={section} />)} />)}
     <Route path="/patient/profile" element={patient(<ProfilePage role="Patient" />)} />
     <Route path="/patient/history" element={patient(<HistoryPage role="Patient" />)} />
+    <Route path="/staff/dashboard" element={staff(<StaffDashboard />)} />
+    <Route path="/staff/attendance" element={staff(<StaffAttendance />)} />
+    <Route path="/staff/schedule" element={staff(<StaffSchedule />)} />
+    <Route path="/staff/leaves" element={staff(<StaffLeaves />)} />
+    <Route path="/staff/tasks" element={staff(<StaffTasks />)} />
+    <Route path="/staff/salary" element={staff(<StaffSalary />)} />
+    <Route path="/staff/notifications" element={staff(<StaffNotifications />)} />
+    <Route path="/staff/complaints" element={staff(<StaffComplaints />)} />
+    <Route path="/staff/roster" element={staff(<StaffRoster />)} />
+    <Route path="/staff/directory" element={staff(<StaffDirectory />)} />
+    <Route path="/staff/profile" element={staff(<StaffProfile />)} />
+    <Route path="/staff/history" element={staff(<HistoryPage role="Staff" />)} />
     <Route path="*" element={<Navigate to={home} replace />} />
   </Routes>;
 }

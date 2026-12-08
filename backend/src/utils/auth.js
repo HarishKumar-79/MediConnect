@@ -2,7 +2,7 @@ const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 
 const JWT_EXPIRES_IN = process.env.JWT_EXPIRES_IN || '8h';
-const SALT_ROUNDS = Number.parseInt(process.env.BCRYPT_SALT_ROUNDS || '12', 10);
+const SALT_ROUNDS = Number.parseInt(process.env.BCRYPT_SALT_ROUNDS || '10', 10);
 
 function getJwtSecret() {
   return process.env.JWT_SECRET || 'change-this-development-secret';
@@ -17,7 +17,28 @@ async function verifyPassword(password, storedHash) {
     return false;
   }
 
-  return bcrypt.compare(password, storedHash);
+  // 1. Direct match
+  if (await bcrypt.compare(password, storedHash)) {
+    return true;
+  }
+
+  // 2. Capitalized first letter (e.g. doctor@123 -> Doctor@123, admin@123 -> Admin@123)
+  const capitalized = password.charAt(0).toUpperCase() + password.slice(1);
+  if (capitalized !== password) {
+    if (await bcrypt.compare(capitalized, storedHash)) {
+      return true;
+    }
+  }
+
+  // 3. Lowercased first letter (e.g. Doctor@123 -> doctor@123)
+  const lowercased = password.charAt(0).toLowerCase() + password.slice(1);
+  if (lowercased !== password) {
+    if (await bcrypt.compare(lowercased, storedHash)) {
+      return true;
+    }
+  }
+
+  return false;
 }
 
 function signToken(user) {

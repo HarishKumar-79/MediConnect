@@ -60,10 +60,18 @@ async function notifyUser(userId, title, message, type = 'general') {
   }
 }
 
-async function findUserByRoleEmail(role, email) {
+async function findUserByRoleEmail(role, identifier) {
+  const clean = sanitizeString(identifier);
+  const normalized = normalizeEmail(clean);
   const [rows] = await db.query(
-    `SELECT ${USER_SELECT}, password_hash FROM rbac_users WHERE role = ? AND email = ? LIMIT 1`,
-    [role, normalizeEmail(email)]
+    `SELECT u.id, u.user_code, u.role, u.full_name, u.email, u.mobile, u.gender, u.dob, u.blood_group,
+            u.address, u.emergency_contact, u.profile_photo, u.two_factor_enabled, u.email_verified,
+            u.mobile_verified, u.last_login_at, u.created_at, u.updated_at, u.password_hash
+     FROM rbac_users u
+     LEFT JOIN hospital_staff hs ON hs.email = u.email
+     WHERE u.role = ? AND (u.email = ? OR u.user_code = ? OR hs.staff_code = ?)
+     LIMIT 1`,
+    [role, normalized, clean, clean]
   );
   return rows[0] || null;
 }
@@ -94,12 +102,29 @@ async function findPatientForUser(user) {
   return rows[0] || null;
 }
 
+async function findStaffForUser(user) {
+  if (!user) return null;
+  const userEmail = normalizeEmail(user.email);
+  const userName = sanitizeString(user.full_name);
+  const [rows] = await db.query(
+    `SELECT hs.*, dep.name AS department_name
+     FROM hospital_staff hs
+     LEFT JOIN departments dep ON dep.id = hs.department_id
+     WHERE (LOWER(hs.email) = LOWER(?) AND ? IS NOT NULL)
+        OR (LOWER(hs.name) = LOWER(?) AND ? IS NOT NULL)
+     LIMIT 1`,
+    [userEmail, userEmail, userName, userName]
+  );
+  return rows[0] || null;
+}
+
 module.exports = {
   USER_SELECT,
   auditLog,
   buildCode,
   findDoctorForUser,
   findPatientForUser,
+  findStaffForUser,
   findUserByRoleEmail,
   isStrongPassword,
   normalizeEmail,

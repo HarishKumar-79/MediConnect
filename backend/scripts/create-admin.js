@@ -48,7 +48,14 @@ async function main() {
     );
 
     if (existing.length) {
-      throw new Error('An Admin account with this email already exists.');
+      await connection.query(
+        `UPDATE rbac_users
+         SET full_name = ?, password_hash = ?, mobile = COALESCE(?, mobile), email_verified = 1
+         WHERE id = ?`,
+        [fullName, await hashPassword(password), mobile, existing[0].id]
+      );
+      console.log(`Admin account updated successfully: ${email} (ID: ${existing[0].id})`);
+      return;
     }
 
     const [result] = await connection.query(

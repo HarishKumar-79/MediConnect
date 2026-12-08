@@ -10,6 +10,7 @@ async function authenticate(req, res, next) {
     if (path.includes('/admin')) token = req.cookies?.token_admin || req.cookies?.token;
     else if (path.includes('/doctor')) token = req.cookies?.token_doctor || req.cookies?.token;
     else if (path.includes('/patient')) token = req.cookies?.token_patient || req.cookies?.token;
+    else if (path.includes('/staff')) token = req.cookies?.token_staff || req.cookies?.token;
     else token = req.cookies?.token;
   }
 

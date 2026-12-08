@@ -23,9 +23,16 @@ async function main() {
   try {
     const [doctors] = await connection.query('SELECT id, name, phone FROM doctors WHERE email = ? AND status = \'active\' LIMIT 1', [email]);
     if (!doctors.length) throw new Error('No active doctor record exists with this email. Create the doctor record first.');
-    const [accounts] = await connection.query("SELECT id FROM rbac_users WHERE email = ? AND role = 'Doctor' LIMIT 1", [email]);
-    if (accounts.length) throw new Error('A Doctor login with this email already exists.');
     const doctor = doctors[0];
+    const [accounts] = await connection.query("SELECT id FROM rbac_users WHERE email = ? AND role = 'Doctor' LIMIT 1", [email]);
+    if (accounts.length) {
+      await connection.query(
+        "UPDATE rbac_users SET password_hash = ?, full_name = ?, mobile = COALESCE(?, mobile) WHERE id = ?",
+        [await hashPassword(password), doctor.name, doctor.phone || null, accounts[0].id]
+      );
+      console.log(`Doctor login updated successfully: ${email}`);
+      return;
+    }
     const [result] = await connection.query(
       "INSERT INTO rbac_users (user_code, role, full_name, email, password_hash, mobile, email_verified) VALUES (?, 'Doctor', ?, ?, ?, ?, 1)",
       [null, doctor.name, email, await hashPassword(password), doctor.phone || null]

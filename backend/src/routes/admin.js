@@ -290,9 +290,24 @@ router.get('/departments', async (req, res, next) => {
   }
 });
 
+async function getStaffUserId(staffId) {
+  const [rows] = await db.query(
+    `SELECT u.id FROM hospital_staff hs
+     JOIN rbac_users u ON LOWER(u.email) = LOWER(hs.email) AND u.role = 'Staff'
+     WHERE hs.id = ? LIMIT 1`,
+    [staffId]
+  );
+  return rows[0]?.id || null;
+}
+
 router.get('/staff', async (req, res, next) => {
   try {
-    const [rows] = await db.query('SELECT * FROM hospital_staff ORDER BY id DESC');
+    const [rows] = await db.query(
+      `SELECT hs.*, dep.name AS department_name
+       FROM hospital_staff hs
+       LEFT JOIN departments dep ON dep.id = hs.department_id
+       ORDER BY hs.id DESC`
+    );
     res.json(rows);
   } catch (error) {
     next(error);
@@ -301,13 +316,492 @@ router.get('/staff', async (req, res, next) => {
 
 router.post('/staff', async (req, res, next) => {
   try {
+    const name = sanitizeString(req.body.name);
+    const role = sanitizeString(req.body.role);
+    const email = normalizeEmail(req.body.email);
+    const phone = sanitizeString(req.body.phone) || '';
+    const shift = sanitizeString(req.body.shift) || 'Morning (09:00 - 17:00)';
+    const assignedArea = sanitizeString(req.body.assigned_area) || 'General Ward';
+    const designation = sanitizeString(req.body.designation) || role;
+    const departmentId = parseId(req.body.department_id) || null;
+    const joiningDate = sanitizeString(req.body.joining_date) || null;
+    const status = sanitizeString(req.body.status) || 'Active';
+
+    if (!name || !role || !email) {
+      return badRequest(res, 'Name, role, and email are required.');
+    }
+
     const [result] = await db.query(
-      'INSERT INTO hospital_staff (staff_code, name, role, email, phone, status) VALUES (?, ?, ?, ?, ?, ?)',
-      [null, sanitizeString(req.body.name), sanitizeString(req.body.role), normalizeEmail(req.body.email), sanitizeString(req.body.phone), sanitizeString(req.body.status) || 'Active']
+      `INSERT INTO hospital_staff
+        (staff_code, name, role, designation, department_id, shift, assigned_area, phone, email, joining_date, status)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(?, CURDATE()), ?)`,
+      [null, name, role, designation, departmentId, shift, assignedArea, phone, email, joiningDate, status]
     );
-    await db.query('UPDATE hospital_staff SET staff_code = ? WHERE id = ?', [buildCode('STF-', result.insertId), result.insertId]);
+    const staffCode = buildCode('STF-', result.insertId);
+    await db.query('UPDATE hospital_staff SET staff_code = ? WHERE id = ?', [staffCode, result.insertId]);
+
+    // Ensure an rbac_users login exists for this staff member
+    const [existingUser] = await db.query('SELECT id FROM rbac_users WHERE email = ? LIMIT 1', [email]);
+    if (!existingUser.length) {
+      const rawPassword = sanitizeString(req.body.password) || 'Staff@123';
+      const passwordHash = await hashPassword(rawPassword);
+      const [uRes] = await db.query(
+        `INSERT INTO rbac_users (user_code, role, full_name, email, password_hash, mobile)
+         VALUES (?, 'Staff', ?, ?, ?, ?)`,
+        [null, name, email, passwordHash, phone]
+      );
+      await db.query('UPDATE rbac_users SET user_code = ? WHERE id = ?', [buildCode('STF-U-', uRes.insertId), uRes.insertId]);
+    }
+
     await auditLog(req.user.id, 'Staff created', 'hospital_staff', result.insertId, req);
-    res.status(201).json({ id: result.insertId, staff_code: buildCode('STF-', result.insertId) });
+    res.status(201).json({ id: result.insertId, staff_code: staffCode });
+  } catch (error) {
+    next(error);
+  }
+});
+
+router.put('/staff/:id', async (req, res, next) => {
+  const id = parseId(req.params.id);
+  if (!id) return badRequest(res, 'Valid staff id is required.');
+  try {
+    const name = sanitizeString(req.body.name);
+    const role = sanitizeString(req.body.role);
+    const email = normalizeEmail(req.body.email);
+    const phone = sanitizeString(req.body.phone) || '';
+    const shift = sanitizeString(req.body.shift) || 'Morning (09:00 - 17:00)';
+    const assignedArea = sanitizeString(req.body.assigned_area) || 'General Ward';
+    const designation = sanitizeString(req.body.designation) || role;
+    const departmentId = parseId(req.body.department_id) || null;
+    const joiningDate = sanitizeString(req.body.joining_date) || null;
+    const status = sanitizeString(req.body.status) || 'Active';
+
+    const [existing] = await db.query('SELECT email FROM hospital_staff WHERE id = ?', [id]);
+    if (!existing.length) return res.status(404).json({ error: 'Staff member not found.' });
+
+    await db.query(
+      `UPDATE hospital_staff
+       SET name = ?, role = ?, designation = ?, department_id = ?, shift = ?, assigned_area = ?,
+           phone = ?, email = ?, joining_date = COALESCE(?, joining_date), status = ?
+       WHERE id = ?`,
+      [name, role, designation, departmentId, shift, assignedArea, phone, email, joiningDate, status, id]
+    );
+
+    if (existing[0].email) {
+      await db.query(
+        `UPDATE rbac_users SET full_name = ?, email = ?, mobile = ? WHERE role = 'Staff' AND LOWER(email) = LOWER(?)`,
+        [name, email, phone, existing[0].email]
+      );
+    }
+
+    await auditLog(req.user.id, 'Staff updated', 'hospital_staff', id, req);
+    res.json({ message: 'Staff member updated successfully.' });
+  } catch (error) {
+    next(error);
+  }
+});
+
+router.delete('/staff/:id', async (req, res, next) => {
+  const id = parseId(req.params.id);
+  if (!id) return badRequest(res, 'Valid staff id is required.');
+  try {
+    const [existing] = await db.query('SELECT email FROM hospital_staff WHERE id = ?', [id]);
+    if (!existing.length) return res.status(404).json({ error: 'Staff member not found.' });
+    await db.query('DELETE FROM hospital_staff WHERE id = ?', [id]);
+    await auditLog(req.user.id, 'Staff deleted', 'hospital_staff', id, req);
+    res.json({ message: 'Staff member removed.' });
+  } catch (error) {
+    next(error);
+  }
+});
+
+// ─── ADMIN STAFF SCHEDULES ────────────────────────────────────
+router.get('/staff-schedules', async (req, res, next) => {
+  try {
+    const [rows] = await db.query(
+      `SELECT ss.*, hs.name AS staff_name, hs.staff_code, hs.role AS staff_role
+       FROM staff_schedules ss
+       JOIN hospital_staff hs ON hs.id = ss.staff_id
+       ORDER BY ss.schedule_date DESC, hs.name ASC
+       LIMIT 200`
+    );
+    res.json(rows);
+  } catch (error) {
+    next(error);
+  }
+});
+
+router.post('/staff-schedules', async (req, res, next) => {
+  try {
+    const staffId = parseId(req.body.staff_id);
+    const scheduleDate = sanitizeString(req.body.schedule_date);
+    const shiftName = sanitizeString(req.body.shift_name) || 'Morning Shift';
+    const shiftStart = sanitizeString(req.body.shift_start) || '09:00:00';
+    const shiftEnd = sanitizeString(req.body.shift_end) || '17:00:00';
+    const department = sanitizeString(req.body.department) || '';
+    const assignedArea = sanitizeString(req.body.assigned_area) || '';
+    const isDayOff = req.body.is_day_off ? 1 : 0;
+    const notes = sanitizeString(req.body.notes) || null;
+
+    if (!staffId || !scheduleDate) {
+      return badRequest(res, 'Staff member and schedule date are required.');
+    }
+
+    await db.query(
+      `INSERT INTO staff_schedules
+        (staff_id, schedule_date, shift_name, shift_start, shift_end, department, assigned_area, is_day_off, notes)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON DUPLICATE KEY UPDATE
+         shift_name = VALUES(shift_name), shift_start = VALUES(shift_start), shift_end = VALUES(shift_end),
+         department = VALUES(department), assigned_area = VALUES(assigned_area),
+         is_day_off = VALUES(is_day_off), notes = VALUES(notes)`,
+      [staffId, scheduleDate, shiftName, shiftStart, shiftEnd, department, assignedArea, isDayOff, notes]
+    );
+
+    const userId = await getStaffUserId(staffId);
+    await notifyUser(
+      userId,
+      'Shift Schedule Assigned',
+      `Your schedule for ${scheduleDate} is set to ${isDayOff ? 'Day Off' : `${shiftName} (${shiftStart} - ${shiftEnd})`} in ${assignedArea || department || 'Hospital'}.`,
+      'shift'
+    );
+    await auditLog(req.user.id, 'Staff schedule assigned', 'staff_schedules', staffId, req);
+    res.status(201).json({ message: 'Staff schedule saved successfully.' });
+  } catch (error) {
+    next(error);
+  }
+});
+
+router.put('/staff-schedules/:id', async (req, res, next) => {
+  const id = parseId(req.params.id);
+  if (!id) return badRequest(res, 'Valid schedule id is required.');
+  try {
+    const shiftName = sanitizeString(req.body.shift_name) || 'Morning Shift';
+    const shiftStart = sanitizeString(req.body.shift_start) || '09:00:00';
+    const shiftEnd = sanitizeString(req.body.shift_end) || '17:00:00';
+    const department = sanitizeString(req.body.department) || '';
+    const assignedArea = sanitizeString(req.body.assigned_area) || '';
+    const isDayOff = req.body.is_day_off ? 1 : 0;
+    const notes = sanitizeString(req.body.notes) || null;
+
+    await db.query(
+      `UPDATE staff_schedules
+       SET shift_name = ?, shift_start = ?, shift_end = ?, department = ?, assigned_area = ?, is_day_off = ?, notes = ?
+       WHERE id = ?`,
+      [shiftName, shiftStart, shiftEnd, department, assignedArea, isDayOff, notes, id]
+    );
+    await auditLog(req.user.id, 'Staff schedule updated', 'staff_schedules', id, req);
+    res.json({ message: 'Schedule updated successfully.' });
+  } catch (error) {
+    next(error);
+  }
+});
+
+router.delete('/staff-schedules/:id', async (req, res, next) => {
+  const id = parseId(req.params.id);
+  if (!id) return badRequest(res, 'Valid schedule id is required.');
+  try {
+    await db.query('DELETE FROM staff_schedules WHERE id = ?', [id]);
+    await auditLog(req.user.id, 'Staff schedule deleted', 'staff_schedules', id, req);
+    res.json({ message: 'Schedule deleted.' });
+  } catch (error) {
+    next(error);
+  }
+});
+
+// ─── ADMIN STAFF TASKS (ASSIGN WORK) ──────────────────────────
+router.get('/staff-tasks', async (req, res, next) => {
+  try {
+    const [rows] = await db.query(
+      `SELECT st.*, hs.name AS staff_name, hs.staff_code, hs.role AS staff_role
+       FROM staff_tasks st
+       JOIN hospital_staff hs ON hs.id = st.staff_id
+       ORDER BY st.created_at DESC`
+    );
+    res.json(rows);
+  } catch (error) {
+    next(error);
+  }
+});
+
+router.post('/staff-tasks', async (req, res, next) => {
+  try {
+    const staffId = parseId(req.body.staff_id);
+    const title = sanitizeString(req.body.title);
+    const category = sanitizeString(req.body.category) || 'General Duty';
+    const priority = sanitizeString(req.body.priority) || 'Medium';
+    const dueDate = sanitizeString(req.body.due_date) || null;
+    const description = sanitizeString(req.body.description) || '';
+
+    if (!staffId || !title) {
+      return badRequest(res, 'Staff member and task title are required.');
+    }
+
+    const [result] = await db.query(
+      `INSERT INTO staff_tasks (staff_id, title, category, priority, description, due_date, status)
+       VALUES (?, ?, ?, ?, ?, COALESCE(?, CURDATE()), 'Pending')`,
+      [staffId, title, category, priority, description, dueDate]
+    );
+
+    const userId = await getStaffUserId(staffId);
+    await notifyUser(userId, 'New Work Assigned', `Admin assigned a ${priority} priority task: "${title}".`, 'task');
+    await auditLog(req.user.id, 'Staff task assigned', 'staff_tasks', result.insertId, req);
+    res.status(201).json({ id: result.insertId, message: 'Work task assigned to staff member.' });
+  } catch (error) {
+    next(error);
+  }
+});
+
+router.put('/staff-tasks/:id', async (req, res, next) => {
+  const id = parseId(req.params.id);
+  if (!id) return badRequest(res, 'Valid task id is required.');
+  try {
+    const staffId = parseId(req.body.staff_id);
+    const title = sanitizeString(req.body.title);
+    const category = sanitizeString(req.body.category) || 'General Duty';
+    const priority = sanitizeString(req.body.priority) || 'Medium';
+    const status = sanitizeString(req.body.status) || 'Pending';
+    const dueDate = sanitizeString(req.body.due_date) || null;
+    const description = sanitizeString(req.body.description) || '';
+    const completionNotes = sanitizeString(req.body.completion_notes) || null;
+
+    await db.query(
+      `UPDATE staff_tasks
+       SET staff_id = COALESCE(?, staff_id), title = COALESCE(?, title), category = ?, priority = ?,
+           status = ?, due_date = COALESCE(?, due_date), description = ?, completion_notes = ?
+       WHERE id = ?`,
+      [staffId, title, category, priority, status, dueDate, description, completionNotes, id]
+    );
+    await auditLog(req.user.id, 'Staff task updated by admin', 'staff_tasks', id, req);
+    res.json({ message: 'Task updated successfully.' });
+  } catch (error) {
+    next(error);
+  }
+});
+
+router.delete('/staff-tasks/:id', async (req, res, next) => {
+  const id = parseId(req.params.id);
+  if (!id) return badRequest(res, 'Valid task id is required.');
+  try {
+    await db.query('DELETE FROM staff_tasks WHERE id = ?', [id]);
+    await auditLog(req.user.id, 'Staff task deleted', 'staff_tasks', id, req);
+    res.json({ message: 'Task deleted.' });
+  } catch (error) {
+    next(error);
+  }
+});
+
+// ─── ADMIN STAFF ATTENDANCE ───────────────────────────────────
+router.get('/staff-attendance', async (req, res, next) => {
+  try {
+    const [rows] = await db.query(
+      `SELECT sa.*, hs.name AS staff_name, hs.staff_code, hs.role AS staff_role
+       FROM staff_attendance sa
+       JOIN hospital_staff hs ON hs.id = sa.staff_id
+       ORDER BY sa.attendance_date DESC, hs.name ASC
+       LIMIT 200`
+    );
+    res.json(rows);
+  } catch (error) {
+    next(error);
+  }
+});
+
+router.post('/staff-attendance', async (req, res, next) => {
+  try {
+    const staffId = parseId(req.body.staff_id);
+    const attendanceDate = sanitizeString(req.body.attendance_date);
+    const status = sanitizeString(req.body.status) || 'Present';
+    const workingHours = Number(req.body.working_hours || 0);
+    const notes = sanitizeString(req.body.notes) || null;
+
+    if (!staffId || !attendanceDate) {
+      return badRequest(res, 'Staff member and attendance date are required.');
+    }
+
+    const userId = (await getStaffUserId(staffId)) || req.user.id;
+    await db.query(
+      `INSERT INTO staff_attendance (staff_id, user_id, attendance_date, working_hours, status, notes)
+       VALUES (?, ?, ?, ?, ?, ?)
+       ON DUPLICATE KEY UPDATE status = VALUES(status), working_hours = VALUES(working_hours), notes = VALUES(notes)`,
+      [staffId, userId, attendanceDate, workingHours, status, notes]
+    );
+    await auditLog(req.user.id, 'Staff attendance recorded', 'staff_attendance', staffId, req);
+    res.status(201).json({ message: 'Attendance saved.' });
+  } catch (error) {
+    next(error);
+  }
+});
+
+router.put('/staff-attendance/:id', async (req, res, next) => {
+  const id = parseId(req.params.id);
+  if (!id) return badRequest(res, 'Valid attendance id is required.');
+  try {
+    const status = sanitizeString(req.body.status) || 'Present';
+    const workingHours = Number(req.body.working_hours || 0);
+    const notes = sanitizeString(req.body.notes) || null;
+    await db.query('UPDATE staff_attendance SET status = ?, working_hours = ?, notes = ? WHERE id = ?', [
+      status,
+      workingHours,
+      notes,
+      id,
+    ]);
+    await auditLog(req.user.id, 'Staff attendance updated', 'staff_attendance', id, req);
+    res.json({ message: 'Attendance updated.' });
+  } catch (error) {
+    next(error);
+  }
+});
+
+// ─── ADMIN STAFF LEAVES ───────────────────────────────────────
+router.get('/staff-leaves', async (req, res, next) => {
+  try {
+    const [rows] = await db.query(
+      `SELECT sl.*, hs.name AS staff_name, hs.staff_code, hs.role AS staff_role,
+              hs.casual_leave_balance, hs.sick_leave_balance, hs.emergency_leave_balance
+       FROM staff_leaves sl
+       JOIN hospital_staff hs ON hs.id = sl.staff_id
+       ORDER BY FIELD(sl.status, 'Pending', 'Approved', 'Rejected'), sl.applied_at DESC`
+    );
+    res.json(rows);
+  } catch (error) {
+    next(error);
+  }
+});
+
+router.put('/staff-leaves/:id', async (req, res, next) => {
+  const id = parseId(req.params.id);
+  if (!id) return badRequest(res, 'Valid leave id is required.');
+  try {
+    const status = sanitizeString(req.body.status);
+    const adminRemarks = sanitizeString(req.body.admin_remarks) || null;
+    if (!['Pending', 'Approved', 'Rejected'].includes(status)) {
+      return badRequest(res, 'Status must be Pending, Approved, or Rejected.');
+    }
+
+    const [existing] = await db.query('SELECT * FROM staff_leaves WHERE id = ?', [id]);
+    if (!existing.length) return res.status(404).json({ error: 'Leave request not found.' });
+    const leave = existing[0];
+
+    await db.query('UPDATE staff_leaves SET status = ?, admin_remarks = ?, reviewed_by = ? WHERE id = ?', [
+      status,
+      adminRemarks,
+      req.user.id,
+      id,
+    ]);
+
+    if (leave.status !== 'Approved' && status === 'Approved') {
+      const col =
+        leave.leave_type === 'Casual'
+          ? 'casual_leave_balance'
+          : leave.leave_type === 'Sick'
+            ? 'sick_leave_balance'
+            : leave.leave_type === 'Emergency'
+              ? 'emergency_leave_balance'
+              : null;
+      if (col) {
+        await db.query(`UPDATE hospital_staff SET ${col} = GREATEST(0, ${col} - ?) WHERE id = ?`, [
+          leave.total_days || 1,
+          leave.staff_id,
+        ]);
+      }
+    }
+
+    const userId = await getStaffUserId(leave.staff_id);
+    await notifyUser(
+      userId,
+      `Leave Request ${status}`,
+      `Your ${leave.leave_type} leave request (${leave.total_days} day(s)) was ${status}.${adminRemarks ? ` Note: ${adminRemarks}` : ''}`,
+      'leave'
+    );
+    await auditLog(req.user.id, `Staff leave ${status}`, 'staff_leaves', id, req);
+    res.json({ message: `Leave request marked as ${status}.` });
+  } catch (error) {
+    next(error);
+  }
+});
+
+// ─── ADMIN STAFF SALARIES ─────────────────────────────────────
+router.get('/staff-salaries', async (req, res, next) => {
+  try {
+    const [rows] = await db.query(
+      `SELECT ss.*, hs.name AS staff_name, hs.staff_code, hs.role AS staff_role
+       FROM staff_salary ss
+       JOIN hospital_staff hs ON hs.id = ss.staff_id
+       ORDER BY ss.month DESC, hs.name ASC`
+    );
+    res.json(rows);
+  } catch (error) {
+    next(error);
+  }
+});
+
+router.post('/staff-salaries', async (req, res, next) => {
+  try {
+    const staffId = parseId(req.body.staff_id);
+    const month = sanitizeString(req.body.month);
+    const basic = Number(req.body.basic_salary || 0);
+    const hra = Number(req.body.hra || 0);
+    const transport = Number(req.body.transport_allowance || 0);
+    const medical = Number(req.body.medical_allowance || 0);
+    const pf = Number(req.body.pf_deduction || 0);
+    const tax = Number(req.body.tax_deduction || 0);
+    const other = Number(req.body.other_deductions || 0);
+    const netSalary = Math.max(0, basic + hra + transport + medical - (pf + tax + other));
+    const paymentStatus = sanitizeString(req.body.payment_status) || 'Pending';
+    const paymentDate = paymentStatus === 'Paid' ? sanitizeString(req.body.payment_date) || new Date().toISOString().slice(0, 10) : null;
+
+    if (!staffId || !month) {
+      return badRequest(res, 'Staff member and month (YYYY-MM) are required.');
+    }
+
+    await db.query(
+      `INSERT INTO staff_salary
+        (staff_id, month, basic_salary, hra, transport_allowance, medical_allowance,
+         pf_deduction, tax_deduction, other_deductions, net_salary, payment_status, payment_date)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON DUPLICATE KEY UPDATE
+         basic_salary = VALUES(basic_salary), hra = VALUES(hra),
+         transport_allowance = VALUES(transport_allowance), medical_allowance = VALUES(medical_allowance),
+         pf_deduction = VALUES(pf_deduction), tax_deduction = VALUES(tax_deduction),
+         other_deductions = VALUES(other_deductions), net_salary = VALUES(net_salary),
+         payment_status = VALUES(payment_status), payment_date = VALUES(payment_date)`,
+      [staffId, month, basic, hra, transport, medical, pf, tax, other, netSalary, paymentStatus, paymentDate]
+    );
+
+    const userId = await getStaffUserId(staffId);
+    await notifyUser(userId, 'Payslip Updated', `Your payslip for ${month} (Net: ₹${netSalary.toLocaleString('en-IN')}, Status: ${paymentStatus}) has been updated by Admin.`, 'general');
+    await auditLog(req.user.id, 'Staff salary saved', 'staff_salary', staffId, req);
+    res.status(201).json({ message: 'Staff salary saved.', net_salary: netSalary });
+  } catch (error) {
+    next(error);
+  }
+});
+
+router.put('/staff-salaries/:id', async (req, res, next) => {
+  const id = parseId(req.params.id);
+  if (!id) return badRequest(res, 'Valid salary id is required.');
+  try {
+    const basic = Number(req.body.basic_salary || 0);
+    const hra = Number(req.body.hra || 0);
+    const transport = Number(req.body.transport_allowance || 0);
+    const medical = Number(req.body.medical_allowance || 0);
+    const pf = Number(req.body.pf_deduction || 0);
+    const tax = Number(req.body.tax_deduction || 0);
+    const other = Number(req.body.other_deductions || 0);
+    const netSalary = Math.max(0, basic + hra + transport + medical - (pf + tax + other));
+    const paymentStatus = sanitizeString(req.body.payment_status) || 'Pending';
+    const paymentDate = paymentStatus === 'Paid' ? sanitizeString(req.body.payment_date) || new Date().toISOString().slice(0, 10) : null;
+
+    await db.query(
+      `UPDATE staff_salary
+       SET basic_salary = ?, hra = ?, transport_allowance = ?, medical_allowance = ?,
+           pf_deduction = ?, tax_deduction = ?, other_deductions = ?, net_salary = ?,
+           payment_status = ?, payment_date = ?
+       WHERE id = ?`,
+      [basic, hra, transport, medical, pf, tax, other, netSalary, paymentStatus, paymentDate, id]
+    );
+    await auditLog(req.user.id, 'Staff salary updated', 'staff_salary', id, req);
+    res.json({ message: 'Staff salary updated.', net_salary: netSalary });
   } catch (error) {
     next(error);
   }

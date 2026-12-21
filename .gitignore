@@ -3,5 +3,16 @@ frontend/node_modules/
 frontend/build/
 .DS_Store
 *.log
-backend/.env
-frontend/.env
+
+# Environment variables
+.env
+.env.*
+!.env.example
+
+# Database backups
+hospital_db_legacy_backup*.sql
+hospital_db.sql
+
+# Certificates and private keys
+*.pem
+*.key

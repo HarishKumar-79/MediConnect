@@ -27,6 +27,11 @@
     "mysql2": "^3.20.0"
   },
   "devDependencies": {
-    "nodemon": "^2.0.22"
+    "nodemon": "3.1.11"
+  },
+  "overrides": {
+    "express": {
+      "qs": "6.17.2"
+    }
   }
 }

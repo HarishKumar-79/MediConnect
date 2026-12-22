@@ -15,25 +15,32 @@ const router = express.Router();
 router.use(authenticate, authorize('Staff'));
 
 // ─── Helper ──────────────────────────────────────────────────
-async function requireStaff(req, res) {
-  const staff = await findStaffForUser(req.user);
-  if (!staff) {
-    return {
-      id: 0,
-      name: req.user.full_name,
-      role: 'Staff Member',
-      email: req.user.email,
-      phone: req.user.mobile,
-      shift: 'Standard Shift (09:00 - 17:00)',
-      assigned_area: 'General Hospital Ward',
-      designation: 'Staff',
-      joining_date: null,
-      casual_leave_balance: 12,
-      sick_leave_balance: 10,
-      emergency_leave_balance: 5,
-    };
+router.use(async (req, res, next) => {
+  try {
+    const staff = await findStaffForUser(req.user);
+
+    if (!staff || !staff.id) {
+      return res.status(403).json({
+        error: 'Staff profile is not linked to this account.'
+      });
+    }
+
+    if (staff.status !== 'Active') {
+      return res.status(403).json({
+        error: 'Your staff account is inactive.'
+      });
+    }
+
+    req.staff = staff;
+    next();
+
+  } catch (error) {
+    next(error);
   }
-  return staff;
+});
+
+async function requireStaff(req, res) {
+  return req.staff;
 }
 
 // ─── DASHBOARD ───────────────────────────────────────────────
@@ -119,28 +126,143 @@ router.get('/profile', async (req, res, next) => {
 });
 
 router.put('/profile', async (req, res, next) => {
+  let connection;
+
   try {
     const staff = await requireStaff(req, res);
-    const mobile = sanitizeString(req.body.mobile || req.body.phone);
-    const address = sanitizeString(req.body.address);
-    const emergencyContact = sanitizeString(req.body.emergency_contact);
+    if (!staff) return;
 
-    await db.query(
-      `UPDATE rbac_users 
-       SET mobile = ?, address = ?, emergency_contact = ?
-       WHERE id = ?`,
-      [mobile, address, emergencyContact, req.user.id]
-    );
-
-    if (staff && staff.id) {
-      await db.query('UPDATE hospital_staff SET phone = ? WHERE id = ?', [mobile, staff.id]);
+    if (!staff.id) {
+      return res.status(404).json({
+        error: 'Staff profile is not linked.'
+      });
     }
 
-    await auditLog(req.user.id, 'Staff profile updated', 'hospital_staff', staff?.id || req.user.id, req);
-    const [rows] = await db.query(`SELECT ${USER_SELECT} FROM rbac_users WHERE id = ?`, [req.user.id]);
+    const fullName = sanitizeString(
+      req.body.full_name ?? req.user.full_name
+    );
+
+    const mobile = sanitizeString(
+      req.body.mobile ?? req.body.phone ?? req.user.mobile
+    );
+
+    const gender = sanitizeString(
+      req.body.gender ?? req.user.gender
+    ) || null;
+
+    const dob = sanitizeString(
+      req.body.dob ?? req.user.dob
+    ) || null;
+
+    const bloodGroup = sanitizeString(
+      req.body.blood_group ?? req.user.blood_group
+    ) || null;
+
+    const address = sanitizeString(
+      req.body.address ?? req.user.address
+    );
+
+    const emergencyContact = sanitizeString(
+      req.body.emergency_contact ??
+      req.user.emergency_contact
+    );
+
+    if (!fullName || fullName.length > 120) {
+      return badRequest(res, 'A valid full name is required.');
+    }
+
+    if (mobile && !/^[0-9+\-()\s]{7,20}$/.test(mobile)) {
+      return badRequest(res, 'Invalid mobile number.');
+    }
+
+    if (
+      bloodGroup &&
+      !['A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-']
+        .includes(bloodGroup)
+    ) {
+      return badRequest(res, 'Invalid blood group.');
+    }
+
+    let birthDate = null;
+
+    if (dob) {
+      birthDate = dob.slice(0, 10);
+
+      const parsedDate = new Date(
+        birthDate + 'T00:00:00Z'
+      );
+
+      if (
+        !/^\d{4}-\d{2}-\d{2}$/.test(birthDate) ||
+        Number.isNaN(parsedDate.getTime()) ||
+        parsedDate.toISOString().slice(0, 10) !== birthDate ||
+        parsedDate > new Date()
+      ) {
+        return badRequest(res, 'Invalid date of birth.');
+      }
+    }
+
+    connection = await db.getConnection();
+    await connection.beginTransaction();
+
+    await connection.query(
+      `UPDATE rbac_users
+       SET full_name = ?,
+           mobile = ?,
+           gender = ?,
+           dob = ?,
+           blood_group = ?,
+           address = ?,
+           emergency_contact = ?
+       WHERE id = ? AND role = 'Staff'`,
+      [
+        fullName,
+        mobile,
+        gender,
+        birthDate,
+        bloodGroup,
+        address,
+        emergencyContact,
+        req.user.id
+      ]
+    );
+
+    await connection.query(
+      `UPDATE hospital_staff
+       SET name = ?, phone = ?
+       WHERE id = ?`,
+      [fullName, mobile, staff.id]
+    );
+
+    await connection.commit();
+
+    await auditLog(
+      req.user.id,
+      'Staff profile updated',
+      'hospital_staff',
+      staff.id,
+      req
+    );
+
+    const [rows] = await connection.query(
+      `SELECT ${USER_SELECT}
+       FROM rbac_users WHERE id = ?`,
+      [req.user.id]
+    );
+
     res.json(rows[0]);
+
   } catch (error) {
+    if (connection) {
+      await connection.rollback();
+    }
+
     next(error);
+
+  } finally {
+    if (connection) {
+      connection.release();
+    }
   }
 });
 
@@ -572,6 +694,103 @@ router.get('/history', async (req, res, next) => {
       [req.user.id]
     );
     res.json(rows);
+  } catch (error) {
+    next(error);
+  }
+});
+
+// STAFF PERSONAL COMPLAINTS
+
+router.get('/my-complaints', async (req, res, next) => {
+  try {
+    const staff = await requireStaff(req, res);
+    if (!staff || !staff.id) return;
+
+    const [rows] = await db.query(
+      `SELECT * FROM staff_complaints
+       WHERE staff_id = ?
+       ORDER BY submitted_at DESC`,
+      [staff.id]
+    );
+
+    res.json(rows);
+  } catch (error) {
+    next(error);
+  }
+});
+
+router.post('/my-complaints', async (req, res, next) => {
+  try {
+    const staff = await requireStaff(req, res);
+    if (!staff || !staff.id) return;
+
+    const title = sanitizeString(req.body.title);
+    const category = sanitizeString(req.body.category);
+    const priority = sanitizeString(req.body.priority) || 'Medium';
+    const description = sanitizeString(req.body.description);
+
+    const allowedCategories = [
+      'Salary Issue',
+      'Leave Issue',
+      'HR Complaint',
+      'Workplace Issue',
+      'Equipment Issue',
+      'Management Issue',
+      'Other'
+    ];
+
+    const allowedPriorities = [
+      'Low',
+      'Medium',
+      'High',
+      'Critical'
+    ];
+
+    if (!title || !description) {
+      return badRequest(
+        res,
+        'Title and description are required.'
+      );
+    }
+
+    if (title.length > 180) {
+      return badRequest(res, 'Title is too long.');
+    }
+
+    if (!allowedCategories.includes(category)) {
+      return badRequest(res, 'Invalid complaint category.');
+    }
+
+    if (!allowedPriorities.includes(priority)) {
+      return badRequest(res, 'Invalid complaint priority.');
+    }
+
+    const [result] = await db.query(
+      `INSERT INTO staff_complaints
+       (staff_id, title, category, priority, description, status)
+       VALUES (?, ?, ?, ?, ?, 'Pending')`,
+      [
+        staff.id,
+        title,
+        category,
+        priority,
+        description
+      ]
+    );
+
+    await auditLog(
+      req.user.id,
+      'Staff complaint submitted',
+      'staff_complaints',
+      result.insertId,
+      req
+    );
+
+    res.status(201).json({
+      id: result.insertId,
+      message: 'Complaint submitted successfully.'
+    });
+
   } catch (error) {
     next(error);
   }

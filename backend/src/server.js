@@ -10,6 +10,7 @@ const { authenticate, authorize } = require('./middleware/authMiddleware');
 dotenv.config();
 
 const app = express();
+app.set('trust proxy', 1);
 
 const allowedOrigins = (process.env.CORS_ORIGINS || 'http://localhost:3000,http://127.0.0.1:3000,http://localhost:3001,http://127.0.0.1:3001')
   .split(',')

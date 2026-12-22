@@ -63,7 +63,13 @@ const NAV_ITEMS = {
     ['dashboard', 'Dashboard'], ['users', 'Users'], ['patients', 'Patients'], ['doctors', 'Doctors'], ['requests', 'Appointment Requests'], ['appointments', 'Appointments'],
     ['departments', 'Departments'], ['billing', 'Billing'],
     ['staff', 'Staff'], ['staff-schedule', 'Staff Schedule'], ['staff-attendance', 'Staff Attendance'], ['staff-leaves', 'Staff Leaves'], ['staff-salaries', 'Staff Salaries'],
-    ['salaries', 'Doctor Salaries'], ['complaints', 'Complaints'], ['feedback', 'Feedback'], ['reports', 'Reports'], ['history', 'History'], ['profile', 'Profile'],
+    ['salaries', 'Doctor Salaries'],
+    ['complaints', 'Doctor Complaints'],
+    ['staff-complaints', 'Staff Complaints'],
+    ['feedback', 'Feedback'],
+    ['reports', 'Reports'],
+    ['history', 'History'],
+    ['profile', 'Profile'],
   ],
   Doctor: [['dashboard', 'Dashboard'], ['appointments', 'Today Appointments'], ['appointment-history', 'Appointment History'], ['prescriptions', 'Prescriptions'], ['salary', 'Salary'], ['complaints', 'Complaints'], ['history', 'History'], ['profile', 'Profile']],
   Patient: [['dashboard', 'User Dashboard'], ['appointments', 'Appointment Requests'], ['prescriptions', 'Prescriptions'], ['reports', 'Medical Reports'], ['bills', 'Bills'], ['feedback', 'Feedback'], ['history', 'History'], ['profile', 'Profile']],
@@ -76,6 +82,7 @@ const NAV_ITEMS = {
     ['salary', '💰 Salary & Payslips'],
     ['notifications', '🔔 Notifications'],
     ['complaints', '🎫 Assigned Tickets'],
+    ['my-complaints', '📝 My Complaints'],
     ['roster', '👥 Duty Roster'],
     ['directory', '📞 Directory'],
     ['profile', '👤 My Profile'],
@@ -743,7 +750,474 @@ function AdminComplaints() {
   const save = async (row) => { try { const dataToSave = { ...row, ...(drafts[row.id] || {}) }; await API.put(`/admin/complaints/${row.id}`, dataToSave); setMessage('Complaint updated successfully.'); setDrafts(prev => { const next = {...prev}; delete next[row.id]; return next; }); load(); } catch (requestError) { setError(apiError(requestError)); } };
   return <div className="page"><div className="page-header"><div><h2 className="page-title">Doctor Complaints</h2><p className="page-sub">Review, respond to, and update complaint status.</p></div></div>{message && <div className="alert alert-success">{message}</div>}{error && <div className="alert alert-error">{error}</div>}<div className="card" style={{ padding: 20 }}><div className="table-wrapper"><table><thead><tr><th>Doctor</th><th>Title</th><th>Status</th><th>Admin Response</th><th>Resolution Notes</th><th>Action</th></tr></thead><tbody>{rows.length ? rows.map((row) => { const draft = drafts[row.id] || {}; const getVal = (field, fallback) => draft[field] !== undefined ? draft[field] : (row[field] || fallback); return <tr key={row.id}><td>{row.doctor_name}</td><td>{row.title}</td><td><select value={getVal('status', row.status)} onChange={(e) => setDrafts(prev => ({...prev, [row.id]: {...(prev[row.id]||{}), status: e.target.value}}))}>{['Pending','Under Review','Assigned','In Progress','Resolved','Rejected'].map((item) => <option key={item}>{item}</option>)}</select></td><td><input value={getVal('admin_response', '')} onChange={(e) => setDrafts(prev => ({...prev, [row.id]: {...(prev[row.id]||{}), admin_response: e.target.value}}))}/></td><td><input value={getVal('resolution_notes', '')} onChange={(e) => setDrafts(prev => ({...prev, [row.id]: {...(prev[row.id]||{}), resolution_notes: e.target.value}}))}/></td><td><button className="btn btn-primary btn-sm" onClick={() => save(row)}>Save</button></td></tr>}) : <tr><td colSpan="6" style={{ padding: 20, textAlign: 'center' }}>No complaints available.</td></tr>}</tbody></table></div></div></div>;
 }
+function AdminStaffComplaints() {
+  const [complaints, setComplaints] = useState([]);
+  const [selected, setSelected] = useState(null);
+  const [filter, setFilter] = useState('All');
+  const [message, setMessage] = useState('');
+  const [error, setError] = useState('');
+  const [saving, setSaving] = useState(false);
 
+  const [form, setForm] = useState({
+    status: 'Pending',
+    admin_response: '',
+    resolution_notes: ''
+  });
+
+  const statuses = [
+    'Pending',
+    'Under Review',
+    'In Progress',
+    'Resolved',
+    'Rejected'
+  ];
+
+  const load = () =>
+    API.get('/admin/staff-complaints')
+      .then(r => setComplaints(r.data))
+      .catch(e => setError(apiError(e)));
+
+  usePolling(load);
+
+  const reviewComplaint = (complaint) => {
+    setSelected(complaint);
+    setMessage('');
+    setError('');
+
+    setForm({
+      status: complaint.status,
+      admin_response: complaint.admin_response || '',
+      resolution_notes: complaint.resolution_notes || ''
+    });
+  };
+
+  const handleChange = (e) => {
+    setForm(previous => ({
+      ...previous,
+      [e.target.name]: e.target.value
+    }));
+  };
+
+  const saveComplaint = async (e) => {
+    e.preventDefault();
+
+    if (!selected || saving) return;
+
+    setError('');
+    setMessage('');
+
+    if (
+      ['Resolved', 'Rejected'].includes(form.status) &&
+      !form.admin_response.trim()
+    ) {
+      setError('Admin response is required.');
+      return;
+    }
+
+    setSaving(true);
+
+    try {
+      await API.put(
+        `/admin/staff-complaints/${selected.id}`,
+        form
+      );
+
+      setMessage('Staff complaint updated successfully.');
+      setSelected(null);
+      await load();
+
+    } catch (e) {
+      setError(apiError(e));
+
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const statusClass = (status) => {
+    if (status === 'Resolved') return 'badge-success';
+    if (status === 'Rejected') return 'badge-danger';
+    if (status === 'Under Review') return 'badge-info';
+    if (status === 'In Progress') return 'badge-info';
+    return 'badge-warning';
+  };
+
+  const filteredComplaints = complaints.filter(c =>
+    filter === 'All' || c.status === filter
+  );
+
+  const statistics = [
+    ['Total Complaints', complaints.length, '#1a6fa8'],
+    [
+      'Pending',
+      complaints.filter(c => c.status === 'Pending').length,
+      '#d97706'
+    ],
+    [
+      'Under Review',
+      complaints.filter(c => c.status === 'Under Review').length,
+      '#2563eb'
+    ],
+    [
+      'In Progress',
+      complaints.filter(c => c.status === 'In Progress').length,
+      '#7c3aed'
+    ],
+    [
+      'Resolved',
+      complaints.filter(c => c.status === 'Resolved').length,
+      '#16a34a'
+    ],
+    [
+      'Rejected',
+      complaints.filter(c => c.status === 'Rejected').length,
+      '#dc2626'
+    ]
+  ];
+
+  return (
+    <div className="page">
+
+      <div className="page-header">
+        <div>
+          <h2 className="page-title">
+            Staff Complaints
+          </h2>
+          <p className="page-sub">
+            Review and manage complaints submitted
+            by hospital staff.
+          </p>
+        </div>
+
+        <button
+          className="btn btn-outline"
+          onClick={load}
+        >
+          Refresh
+        </button>
+      </div>
+
+      {message && (
+        <div className="alert alert-success">
+          {message}
+        </div>
+      )}
+
+      {error && (
+        <div className="alert alert-error">
+          {error}
+        </div>
+      )}
+
+      {/* COMPLAINT STATISTICS */}
+
+      <div
+        style={{
+          display: 'grid',
+          gridTemplateColumns:
+            'repeat(auto-fit,minmax(150px,1fr))',
+          gap: 16,
+          marginBottom: 24
+        }}
+      >
+        {statistics.map(([label, count, color]) => (
+          <div
+            className="card"
+            key={label}
+            style={{
+              padding: 20,
+              borderLeft: `4px solid ${color}`
+            }}
+          >
+            <div style={{ color: 'var(--muted)' }}>
+              {label}
+            </div>
+
+            <h2
+              style={{
+                color,
+                fontSize: '2rem',
+                marginTop: 10
+              }}
+            >
+              {count}
+            </h2>
+          </div>
+        ))}
+      </div>
+
+      {/* REVIEW COMPLAINT FORM */}
+
+      {selected && (
+        <form
+          className="card"
+          style={{
+            padding: 24,
+            marginBottom: 24
+          }}
+          onSubmit={saveComplaint}
+        >
+          <h3 style={{ marginBottom: 16 }}>
+            Review Complaint SC-{selected.id}
+          </h3>
+
+          <div style={{ marginBottom: 20 }}>
+            <p>
+              <strong>Staff:</strong> {selected.staff_name}
+            </p>
+
+            <p>
+              <strong>Title:</strong> {selected.title}
+            </p>
+
+            <p>
+              <strong>Category:</strong> {selected.category}
+            </p>
+
+            <p>
+              <strong>Priority:</strong> {selected.priority}
+            </p>
+
+            <p style={{ overflowWrap: 'anywhere' }}>
+              <strong>Description:</strong> {selected.description}
+            </p>
+          </div>
+
+          <div className="form-grid">
+
+            <div className="form-group">
+              <label>Complaint Status</label>
+
+              <select
+                name="status"
+                value={form.status}
+                onChange={handleChange}
+              >
+                {statuses.map(status => (
+                  <option key={status} value={status}>
+                    {status}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div
+              className="form-group"
+              style={{ gridColumn: '1/-1' }}
+            >
+              <label>Admin Response</label>
+
+              <textarea
+                name="admin_response"
+                value={form.admin_response}
+                onChange={handleChange}
+                rows={4}
+                maxLength={5000}
+                placeholder="Enter your response to the staff member"
+              />
+            </div>
+
+            <div
+              className="form-group"
+              style={{ gridColumn: '1/-1' }}
+            >
+              <label>Resolution Notes</label>
+
+              <textarea
+                name="resolution_notes"
+                value={form.resolution_notes}
+                onChange={handleChange}
+                rows={4}
+                maxLength={5000}
+                placeholder="Describe the action taken"
+              />
+            </div>
+
+            <div
+              style={{
+                display: 'flex',
+                gap: 12,
+                flexWrap: 'wrap'
+              }}
+            >
+              <button
+                type="submit"
+                className="btn btn-primary"
+                disabled={saving}
+              >
+                {saving ? 'Saving...' : 'Save Response'}
+              </button>
+
+              <button
+                type="button"
+                className="btn btn-outline"
+                disabled={saving}
+                onClick={() => setSelected(null)}
+              >
+                Cancel
+              </button>
+            </div>
+
+          </div>
+        </form>
+      )}
+
+      {/* STAFF COMPLAINTS TABLE */}
+
+      <div className="card" style={{ padding: 24 }}>
+
+        <div
+          style={{
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            flexWrap: 'wrap',
+            gap: 12,
+            marginBottom: 20
+          }}
+        >
+          <h3>All Staff Complaints</h3>
+
+          <select
+            value={filter}
+            onChange={e => setFilter(e.target.value)}
+            style={{ padding: '10px' }}
+          >
+            <option value="All">All Statuses</option>
+
+            {statuses.map(status => (
+              <option key={status} value={status}>
+                {status}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        <div className="table-wrapper">
+          <table>
+            <thead>
+              <tr>
+                <th>Complaint ID</th>
+                <th>Staff Member</th>
+                <th>Department</th>
+                <th>Complaint</th>
+                <th>Category</th>
+                <th>Priority</th>
+                <th>Status</th>
+                <th>Submitted Date</th>
+                <th>Admin Response</th>
+                <th>Action</th>
+              </tr>
+            </thead>
+
+            <tbody>
+              {filteredComplaints.length ? (
+                filteredComplaints.map(c => (
+                  <tr key={c.id}>
+
+                    <td>
+                      <strong>SC-{c.id}</strong>
+                    </td>
+
+                    <td>
+                      <strong>{c.staff_name}</strong>
+
+                      <div
+                        style={{
+                          fontSize: '.8rem',
+                          color: 'var(--muted)'
+                        }}
+                      >
+                        {c.staff_code}
+                      </div>
+
+                      <div style={{ fontSize: '.8rem' }}>
+                        {c.designation}
+                      </div>
+                    </td>
+
+                    <td>{c.department_name || '-'}</td>
+
+                    <td>
+                      <strong>{c.title}</strong>
+
+                      <div
+                        style={{
+                          fontSize: '.8rem',
+                          color: 'var(--muted)',
+                          overflowWrap: 'anywhere'
+                        }}
+                      >
+                        {c.description}
+                      </div>
+                    </td>
+
+                    <td>
+                      <span className="badge badge-info">
+                        {c.category}
+                      </span>
+                    </td>
+
+                    <td>
+                      <span
+                        className={`badge ${
+                          ['High', 'Critical'].includes(c.priority)
+                            ? 'badge-danger'
+                            : 'badge-warning'
+                        }`}
+                      >
+                        {c.priority}
+                      </span>
+                    </td>
+
+                    <td>
+                      <span
+                        className={`badge ${statusClass(c.status)}`}
+                      >
+                        {c.status}
+                      </span>
+                    </td>
+
+                    <td>
+                      {c.submitted_at
+                        ? new Date(c.submitted_at)
+                            .toLocaleDateString('en-IN')
+                        : '-'}
+                    </td>
+
+                    <td>{c.admin_response || '-'}</td>
+
+                    <td>
+                      <button
+                        className="btn btn-primary btn-sm"
+                        onClick={() => reviewComplaint(c)}
+                      >
+                        Review
+                      </button>
+                    </td>
+
+                  </tr>
+                ))
+              ) : (
+                <tr>
+                  <td
+                    colSpan="10"
+                    style={{
+                      textAlign: 'center',
+                      padding: 24
+                    }}
+                  >
+                    No staff complaints found.
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  );
+}
 /* ================= Admin Staff (Full CRUD like Doctors) ================= */
 function AdminStaff() {
   const [rows, setRows] = useState([]);
@@ -2407,138 +2881,600 @@ function StaffNotifications() {
 // ── STAFF PROFILE (enhanced) ────────────────────────────────────
 function StaffProfile() {
   const [profile, setProfile] = useState(null);
-  const [form, setForm] = useState({ mobile:'', address:'', emergency_contact:'' });
-  const [password, setPassword] = useState({ current_password:'', new_password:'', confirm_password:'' });
+  const [form, setForm] = useState({
+    full_name: '',
+    gender: '',
+    dob: '',
+    blood_group: '',
+    mobile: '',
+    emergency_contact: '',
+    address: ''
+  });
+
+  const [password, setPassword] = useState({
+    current_password: '',
+    new_password: '',
+    confirm_password: ''
+  });
+
   const [msg, setMsg] = useState('');
   const [error, setError] = useState('');
   const [showPass, setShowPass] = useState(false);
+  const [editing, setEditing] = useState(false);
+  const [saving, setSaving] = useState(false);
+
+  const profileForm = (p) => ({
+    full_name: p.full_name || p.name || '',
+    gender: p.gender || '',
+    dob: p.dob ? String(p.dob).slice(0, 10) : '',
+    blood_group: p.blood_group || '',
+    mobile: p.mobile || p.phone || '',
+    emergency_contact: p.emergency_contact || '',
+    address: p.address || ''
+  });
+
+  const loadProfile = async () => {
+    const { data } = await API.get('/staff/profile');
+
+    const account = data.account || {};
+    const staff = data.staff || {};
+
+    const combined = {
+      ...account,
+      ...staff
+    };
+
+    setProfile(combined);
+    setForm(profileForm(combined));
+  };
 
   useEffect(() => {
-    API.get('/staff/profile').then(({ data }) => {
-      const acc = data.account || {};
-      const st = data.staff || {};
-      setProfile({ ...acc, ...st });
-      setForm({ mobile: acc.mobile || st.phone || '', address: acc.address || '', emergency_contact: acc.emergency_contact || '' });
-    }).catch(e => setError(apiError(e)));
+    loadProfile().catch(e => setError(apiError(e)));
   }, []);
 
+  const handleChange = (e) => {
+    setForm(previous => ({
+      ...previous,
+      [e.target.name]: e.target.value
+    }));
+  };
+
+  const startEditing = () => {
+    setForm(profileForm(profile));
+    setEditing(true);
+    setMsg('');
+    setError('');
+  };
+
+  const cancelEditing = () => {
+    setForm(profileForm(profile));
+    setEditing(false);
+    setError('');
+  };
+
   const save = async (e) => {
-    e.preventDefault(); setMsg(''); setError('');
-    try { await API.put('/staff/profile', form); setMsg('Profile updated successfully.'); }
-    catch (e) { setError(apiError(e)); }
+    e.preventDefault();
+
+    if (saving) return;
+
+    setMsg('');
+    setError('');
+    setSaving(true);
+
+    try {
+      await API.put('/staff/profile', form);
+
+      setEditing(false);
+
+      try {
+        await loadProfile();
+        setMsg('Profile updated successfully.');
+      } catch (e) {
+        setMsg('Profile saved. Refresh the page to view changes.');
+      }
+
+    } catch (e) {
+      setError(apiError(e));
+
+    } finally {
+      setSaving(false);
+    }
   };
 
   const changePwd = async (e) => {
-    e.preventDefault(); setMsg(''); setError('');
-    if (password.new_password !== password.confirm_password) { setError('New password and confirm password do not match.'); return; }
-    try { const r = await API.put('/staff/profile/password', password); setMsg(r.data.message); setPassword({ current_password:'', new_password:'', confirm_password:'' }); }
-    catch (e) { setError(apiError(e)); }
+    e.preventDefault();
+    setMsg('');
+    setError('');
+
+    if (password.new_password !== password.confirm_password) {
+      setError('New password and confirm password do not match.');
+      return;
+    }
+
+    if (
+      password.new_password.length < 8 ||
+      !/[A-Z]/.test(password.new_password) ||
+      !/[a-z]/.test(password.new_password) ||
+      !/[0-9]/.test(password.new_password)
+    ) {
+      setError(
+        'Password must contain at least 8 characters, uppercase, lowercase and a number.'
+      );
+      return;
+    }
+
+    try {
+      const r = await API.put(
+        '/staff/profile/password',
+        password
+      );
+
+      setMsg(r.data.message);
+
+      setPassword({
+        current_password: '',
+        new_password: '',
+        confirm_password: ''
+      });
+
+    } catch (e) {
+      setError(apiError(e));
+    }
   };
 
   const p = profile || {};
 
+  const personalDetails = [
+    ['Full Name', p.full_name || p.name],
+    ['Gender', p.gender],
+    ['Date of Birth', p.dob ? fmt(p.dob) : ''],
+    ['Blood Group', p.blood_group],
+    ['Email', p.email],
+    ['Mobile Number', p.mobile || p.phone],
+    ['Emergency Contact', p.emergency_contact],
+    ['Address', p.address]
+  ];
+
+  const employeeDetails = [
+    ['Employee ID', p.staff_code || p.user_code],
+    ['Designation', p.designation || p.role],
+    ['Department', p.department_name || p.department_id],
+    ['Shift', p.shift],
+    ['Assigned Area', p.assigned_area],
+    ['Joining Date', p.joining_date ? fmt(p.joining_date) : ''],
+    ['Employment Status', p.status]
+  ];
+
+  const detailGrid = (details) => (
+    <div
+      style={{
+        display: 'grid',
+        gridTemplateColumns:
+          'repeat(auto-fit,minmax(220px,1fr))',
+        gap: 20
+      }}
+    >
+      {details.map(([label, value]) => (
+        <div key={label}>
+          <div
+            style={{
+              fontSize: '.78rem',
+              fontWeight: 600,
+              color: 'var(--muted)',
+              textTransform: 'uppercase',
+              marginBottom: 6
+            }}
+          >
+            {label}
+          </div>
+
+          <div
+            style={{
+              fontWeight: 500,
+              overflowWrap: 'anywhere'
+            }}
+          >
+            {value || 'Not specified'}
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+
   return (
     <div className="page">
-      <div className="page-header"><div><h2 className="page-title">My Profile</h2><p className="page-sub">View and update your personal information.</p></div></div>
-      {msg && <div className="alert alert-success">{msg}</div>}
-      {error && <div className="alert alert-error">{error}</div>}
 
-      {/* Profile Card */}
-      <div className="card" style={{ padding:28, marginBottom:24, display:'flex', flexWrap:'wrap', gap:24, alignItems:'center' }}>
-        <div style={{ width:80, height:80, borderRadius:'50%', background:'linear-gradient(135deg,#0a3d62,#1a6fa8)', display:'flex', alignItems:'center', justifyContent:'center', fontSize:'2rem', color:'#fff', fontFamily:'DM Serif Display,serif', flexShrink:0 }}>
-          {(p.name || p.full_name || 'S').charAt(0)}
-        </div>
+      <div className="page-header">
         <div>
-          <h3 style={{ fontSize:'1.4rem', color:'var(--primary)', marginBottom:4 }}>{p.name || p.full_name || '—'}</h3>
-          <div style={{ display:'flex', flexWrap:'wrap', gap:12, fontSize:'.88rem', color:'var(--muted)' }}>
-            <span>🪪 {p.staff_code || p.user_code || '—'}</span>
-            <span>• 🏷️ {p.role || p.designation || 'Staff'}</span>
-            <span>• 📧 {p.email || '—'}</span>
-            <span>• 📱 {p.mobile || p.phone || '—'}</span>
-          </div>
-          <div style={{ display:'flex', flexWrap:'wrap', gap:12, fontSize:'.88rem', color:'var(--muted)', marginTop:6 }}>
-            <span>🏥 {p.assigned_area || '—'}</span>
-            <span>• ⏰ {p.shift || '—'}</span>
-            <span>• 📅 Joined: {p.joining_date ? fmt(p.joining_date) : '—'}</span>
-          </div>
+          <h2 className="page-title">My Profile</h2>
+          <p className="page-sub">
+            Manage your personal information and account security.
+          </p>
         </div>
+
+        {!editing && profile && (
+          <button
+            className="btn btn-primary"
+            onClick={startEditing}
+          >
+            Edit Profile
+          </button>
+        )}
       </div>
 
-      {/* Employee Details */}
-      <div className="card" style={{ padding:24, marginBottom:24 }}>
-        <h3 style={{ marginBottom:16 }}>Employee Information</h3>
-        <div style={{ display:'grid', gridTemplateColumns:'repeat(auto-fit,minmax(220px,1fr))', gap:16 }}>
-          {[
-            ['Employee ID', p.staff_code || p.user_code || '—'],
-            ['Full Name', p.name || p.full_name || '—'],
-            ['Gender', p.gender || 'Not specified'],
-            ['Date of Birth', p.dob ? fmt(p.dob) : 'Not specified'],
-            ['Email', p.email || '—'],
-            ['Phone Number', p.mobile || p.phone || '—'],
-            ['Designation', p.designation || p.role || '—'],
-            ['Department', p.department_name || p.assigned_area || 'General'],
-            ['Shift', p.shift || 'Standard (09:00 - 17:00)'],
-            ['Assigned Area', p.assigned_area || '—'],
-            ['Joining Date', p.joining_date ? fmt(p.joining_date) : '—'],
-            ['Emergency Contact', p.emergency_contact || '—'],
-            ['Address', p.address || '—'],
-          ].map(([k,v]) => (
-            <div key={k}>
-              <div style={{ fontSize:'.78rem', fontWeight:600, color:'var(--muted)', textTransform:'uppercase', letterSpacing:'.05em', marginBottom:4 }}>{k}</div>
-              <div style={{ fontWeight:500 }}>{v}</div>
+      {msg && (
+        <div className="alert alert-success">{msg}</div>
+      )}
+
+      {error && (
+        <div className="alert alert-error">{error}</div>
+      )}
+
+      {!profile && !error && (
+        <div className="card" style={{ padding: 24 }}>
+          Loading profile...
+        </div>
+      )}
+
+      {profile && (
+        <>
+          {/* PROFILE HEADER */}
+
+          <div
+            className="card"
+            style={{
+              padding: 28,
+              marginBottom: 24,
+              display: 'flex',
+              flexWrap: 'wrap',
+              gap: 24,
+              alignItems: 'center'
+            }}
+          >
+
+            <div
+              style={{
+                width: 90,
+                height: 90,
+                borderRadius: '50%',
+                background:
+                  'linear-gradient(135deg,#0a3d62,#1a6fa8)',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                fontSize: '2.5rem',
+                color: '#fff',
+                flexShrink: 0
+              }}
+            >
+              {(p.full_name || p.name || 'S')
+                .charAt(0)
+                .toUpperCase()}
             </div>
-          ))}
-        </div>
-      </div>
 
-      {/* Edit Form */}
-      <form className="card" style={{ padding:24, marginBottom:24 }} onSubmit={save}>
-        <h3 style={{ marginBottom:16 }}>Edit Personal Info</h3>
-        <div className="form-grid">
-          <div className="form-group">
-            <label>Mobile Number</label>
-            <input type="tel" value={form.mobile} onChange={e => setForm({ ...form, mobile:e.target.value })} placeholder="Your mobile number" />
-          </div>
-          <div className="form-group">
-            <label>Emergency Contact</label>
-            <input type="tel" value={form.emergency_contact} onChange={e => setForm({ ...form, emergency_contact:e.target.value })} placeholder="Emergency contact number" />
-          </div>
-          <div className="form-group" style={{ gridColumn:'1/-1' }}>
-            <label>Address</label>
-            <input value={form.address} onChange={e => setForm({ ...form, address:e.target.value })} placeholder="Your residential address" />
-          </div>
-          <div><button className="btn btn-primary">Save Changes</button></div>
-        </div>
-      </form>
+            <div>
+              <h3
+                style={{
+                  fontSize: '1.5rem',
+                  color: 'var(--primary)',
+                  marginBottom: 8
+                }}
+              >
+                {p.full_name || p.name || 'Staff Member'}
+              </h3>
 
-      {/* Change Password */}
-      <form className="card" style={{ padding:24 }} onSubmit={changePwd}>
-        <h3 style={{ marginBottom:16 }}>Change Password</h3>
-        <div className="form-grid">
-          <div className="form-group">
-            <label>Current Password</label>
-            <input required type={showPass ? 'text' : 'password'} value={password.current_password} onChange={e => setPassword({ ...password, current_password:e.target.value })} />
+              <p style={{ color: 'var(--muted)' }}>
+                {p.designation || p.role || 'Staff'}
+              </p>
+
+              <p style={{ marginTop: 6 }}>
+                {p.staff_code || p.user_code || '-'}
+              </p>
+
+              <p style={{ marginTop: 6 }}>
+                {p.email || '-'}
+              </p>
+
+              <span
+                className={`badge ${
+                  p.status === 'Active'
+                    ? 'badge-success'
+                    : 'badge-warning'
+                }`}
+                style={{ marginTop: 10 }}
+              >
+                {p.status || 'Unknown'}
+              </span>
+            </div>
+
           </div>
-          <div className="form-group">
-            <label>New Password</label>
-            <input required type={showPass ? 'text' : 'password'} value={password.new_password} onChange={e => setPassword({ ...password, new_password:e.target.value })} placeholder="Min 8 chars, upper/lower/number" />
+
+          {/* PERSONAL INFORMATION */}
+
+          <div
+            className="card"
+            style={{ padding: 24, marginBottom: 24 }}
+          >
+            <h3 style={{ marginBottom: 20 }}>
+              Personal Information
+            </h3>
+
+            {detailGrid(personalDetails)}
           </div>
-          <div className="form-group">
-            <label>Confirm New Password</label>
-            <input required type={showPass ? 'text' : 'password'} value={password.confirm_password} onChange={e => setPassword({ ...password, confirm_password:e.target.value })} />
+
+          {/* EMPLOYEE INFORMATION */}
+
+          <div
+            className="card"
+            style={{ padding: 24, marginBottom: 24 }}
+          >
+            <h3 style={{ marginBottom: 8 }}>
+              Employee Information
+            </h3>
+
+            <p
+              style={{
+                color: 'var(--muted)',
+                marginBottom: 20
+              }}
+            >
+              Employment details are managed by Hospital Administration.
+            </p>
+
+            {detailGrid(employeeDetails)}
           </div>
-          <div style={{ display:'flex', gap:12, alignItems:'center' }}>
-            <button className="btn btn-primary">Update Password</button>
-            <button type="button" className="btn btn-outline" onClick={() => setShowPass(!showPass)}>{showPass ? 'Hide' : 'Show'} Passwords</button>
-          </div>
-        </div>
-      </form>
+
+          {/* EDIT PROFILE FORM */}
+
+          {editing && (
+            <form
+              className="card"
+              style={{ padding: 24, marginBottom: 24 }}
+              onSubmit={save}
+            >
+              <h3 style={{ marginBottom: 20 }}>
+                Edit Personal Information
+              </h3>
+
+              <div className="form-grid">
+
+                <div className="form-group">
+                  <label>Full Name</label>
+                  <input
+                    type="text"
+                    name="full_name"
+                    value={form.full_name}
+                    onChange={handleChange}
+                    maxLength={120}
+                    required
+                  />
+                </div>
+
+                <div className="form-group">
+                  <label>Gender</label>
+                  <select
+                    name="gender"
+                    value={form.gender}
+                    onChange={handleChange}
+                  >
+                    <option value="">Select Gender</option>
+                    <option value="Male">Male</option>
+                    <option value="Female">Female</option>
+                    <option value="Other">Other</option>
+                  </select>
+                </div>
+
+                <div className="form-group">
+                  <label>Date of Birth</label>
+                  <input
+                    type="date"
+                    name="dob"
+                    value={form.dob}
+                    onChange={handleChange}
+                    max={new Date().toISOString().slice(0, 10)}
+                  />
+                </div>
+
+                <div className="form-group">
+                  <label>Blood Group</label>
+                  <select
+                    name="blood_group"
+                    value={form.blood_group}
+                    onChange={handleChange}
+                  >
+                    <option value="">Select Blood Group</option>
+
+                    {[
+                      'A+', 'A-', 'B+', 'B-',
+                      'AB+', 'AB-', 'O+', 'O-'
+                    ].map(group => (
+                      <option key={group} value={group}>
+                        {group}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="form-group">
+                  <label>Email (Read Only)</label>
+                  <input
+                    type="email"
+                    value={p.email || ''}
+                    readOnly
+                    disabled
+                  />
+                </div>
+
+                <div className="form-group">
+                  <label>Mobile Number</label>
+                  <input
+                    type="tel"
+                    name="mobile"
+                    value={form.mobile}
+                    onChange={handleChange}
+                    maxLength={20}
+                    placeholder="Enter mobile number"
+                  />
+                </div>
+
+                <div className="form-group">
+                  <label>Emergency Contact</label>
+                  <input
+                    type="tel"
+                    name="emergency_contact"
+                    value={form.emergency_contact}
+                    onChange={handleChange}
+                    maxLength={100}
+                    placeholder="Enter emergency contact"
+                  />
+                </div>
+
+                <div
+                  className="form-group"
+                  style={{ gridColumn: '1/-1' }}
+                >
+                  <label>Residential Address</label>
+                  <textarea
+                    name="address"
+                    value={form.address}
+                    onChange={handleChange}
+                    rows={4}
+                    placeholder="Enter residential address"
+                  />
+                </div>
+
+                <div
+                  style={{
+                    display: 'flex',
+                    gap: 12,
+                    flexWrap: 'wrap'
+                  }}
+                >
+                  <button
+                    type="submit"
+                    className="btn btn-primary"
+                    disabled={saving}
+                  >
+                    {saving ? 'Saving...' : 'Save Changes'}
+                  </button>
+
+                  <button
+                    type="button"
+                    className="btn btn-outline"
+                    onClick={cancelEditing}
+                    disabled={saving}
+                  >
+                    Cancel
+                  </button>
+                </div>
+
+              </div>
+            </form>
+          )}
+
+          {/* CHANGE PASSWORD */}
+
+          <form
+            className="card"
+            style={{ padding: 24 }}
+            onSubmit={changePwd}
+          >
+            <h3 style={{ marginBottom: 8 }}>
+              Change Password
+            </h3>
+
+            <p
+              style={{
+                color: 'var(--muted)',
+                marginBottom: 20
+              }}
+            >
+              Keep your account secure with a strong password.
+            </p>
+
+            <div className="form-grid">
+
+              <div className="form-group">
+                <label>Current Password</label>
+                <input
+                  required
+                  type={showPass ? 'text' : 'password'}
+                  autoComplete="current-password"
+                  value={password.current_password}
+                  onChange={e =>
+                    setPassword({
+                      ...password,
+                      current_password: e.target.value
+                    })
+                  }
+                />
+              </div>
+
+              <div className="form-group">
+                <label>New Password</label>
+                <input
+                  required
+                  type={showPass ? 'text' : 'password'}
+                  autoComplete="new-password"
+                  minLength={8}
+                  value={password.new_password}
+                  onChange={e =>
+                    setPassword({
+                      ...password,
+                      new_password: e.target.value
+                    })
+                  }
+                  placeholder="Minimum 8 characters"
+                />
+              </div>
+
+              <div className="form-group">
+                <label>Confirm New Password</label>
+                <input
+                  required
+                  type={showPass ? 'text' : 'password'}
+                  autoComplete="new-password"
+                  value={password.confirm_password}
+                  onChange={e =>
+                    setPassword({
+                      ...password,
+                      confirm_password: e.target.value
+                    })
+                  }
+                />
+              </div>
+
+              <div
+                style={{
+                  display: 'flex',
+                  gap: 12,
+                  alignItems: 'center',
+                  flexWrap: 'wrap'
+                }}
+              >
+                <button
+                  type="submit"
+                  className="btn btn-primary"
+                >
+                  Update Password
+                </button>
+
+                <button
+                  type="button"
+                  className="btn btn-outline"
+                  onClick={() => setShowPass(!showPass)}
+                >
+                  {showPass ? 'Hide' : 'Show'} Passwords
+                </button>
+              </div>
+
+            </div>
+          </form>
+        </>
+      )}
     </div>
   );
 }
-
-
-
 function StaffTasks() {
   const [tasks, setTasks] = useState([]);
   const [filter, setFilter] = useState('All');
@@ -2812,7 +3748,313 @@ function StaffComplaints() {
     </div>
   );
 }
+function StaffMyComplaints() {
+  const initialForm = {
+    title: '',
+    category: 'Salary Issue',
+    priority: 'Medium',
+    description: ''
+  };
 
+  const [complaints, setComplaints] = useState([]);
+  const [form, setForm] = useState(initialForm);
+  const [message, setMessage] = useState('');
+  const [error, setError] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+
+  const categories = [
+    'Salary Issue',
+    'Leave Issue',
+    'HR Complaint',
+    'Workplace Issue',
+    'Equipment Issue',
+    'Management Issue',
+    'Other'
+  ];
+
+  const priorities = [
+    'Low',
+    'Medium',
+    'High',
+    'Critical'
+  ];
+
+  const load = () =>
+    API.get('/staff/my-complaints')
+      .then((r) => setComplaints(r.data))
+      .catch((e) => setError(apiError(e)));
+
+  usePolling(load);
+
+  const handleChange = (e) => {
+    setForm((previous) => ({
+      ...previous,
+      [e.target.name]: e.target.value
+    }));
+  };
+
+  const submitComplaint = async (e) => {
+    e.preventDefault();
+
+    if (submitting) return;
+
+    setMessage('');
+    setError('');
+    setSubmitting(true);
+
+    try {
+      await API.post('/staff/my-complaints', form);
+
+      setMessage('Complaint submitted successfully.');
+      setForm(initialForm);
+      await load();
+
+    } catch (e) {
+      setError(apiError(e));
+
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const statusClass = (status) => {
+    if (status === 'Resolved') return 'badge-success';
+    if (status === 'Rejected') return 'badge-danger';
+    if (status === 'In Progress') return 'badge-info';
+    if (status === 'Under Review') return 'badge-info';
+    return 'badge-warning';
+  };
+
+  return (
+    <div className="page">
+
+      <div className="page-header">
+        <div>
+          <h2 className="page-title">My Complaints</h2>
+          <p className="page-sub">
+            Submit complaints and track responses from
+            Hospital Administration.
+          </p>
+        </div>
+      </div>
+
+      {message && (
+        <div className="alert alert-success">
+          {message}
+        </div>
+      )}
+
+      {error && (
+        <div className="alert alert-error">
+          {error}
+        </div>
+      )}
+
+      <div
+        className="card"
+        style={{ padding: '24px', marginBottom: '24px' }}
+      >
+        <h3 style={{ marginBottom: '20px' }}>
+          Submit New Complaint
+        </h3>
+
+        <form onSubmit={submitComplaint}>
+
+          <div style={{ marginBottom: '16px' }}>
+            <label>Complaint Title</label>
+            <input
+              className="form-control"
+              type="text"
+              name="title"
+              value={form.title}
+              onChange={handleChange}
+              placeholder="Enter complaint title"
+              maxLength={180}
+              required
+              style={{ width: '100%' }}
+            />
+          </div>
+
+          <div
+            style={{
+              display: 'grid',
+              gridTemplateColumns:
+                'repeat(auto-fit, minmax(180px, 1fr))',
+              gap: '16px',
+              marginBottom: '16px'
+            }}
+          >
+
+            <div>
+              <label>Category</label>
+              <select
+                className="form-control"
+                name="category"
+                value={form.category}
+                onChange={handleChange}
+                style={{ width: '100%' }}
+              >
+                {categories.map((category) => (
+                  <option key={category} value={category}>
+                    {category}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label>Priority</label>
+              <select
+                className="form-control"
+                name="priority"
+                value={form.priority}
+                onChange={handleChange}
+                style={{ width: '100%' }}
+              >
+                {priorities.map((priority) => (
+                  <option key={priority} value={priority}>
+                    {priority}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+          </div>
+
+          <div style={{ marginBottom: '20px' }}>
+            <label>Description</label>
+            <textarea
+              className="form-control"
+              name="description"
+              value={form.description}
+              onChange={handleChange}
+              placeholder="Describe your complaint in detail"
+              rows={5}
+              maxLength={5000}
+              required
+              style={{ width: '100%', resize: 'vertical' }}
+            />
+          </div>
+
+          <button
+            type="submit"
+            className="btn btn-primary"
+            disabled={submitting}
+          >
+            {submitting
+              ? 'Submitting...'
+              : 'Submit Complaint'}
+          </button>
+
+        </form>
+      </div>
+
+      <div className="card" style={{ padding: '20px' }}>
+
+        <h3 style={{ marginBottom: '20px' }}>
+          My Complaint History
+        </h3>
+
+        <div className="table-wrapper">
+          <table>
+            <thead>
+              <tr>
+                <th>Complaint ID</th>
+                <th>Title</th>
+                <th>Category</th>
+                <th>Priority</th>
+                <th>Status</th>
+                <th>Submitted Date</th>
+                <th>Admin Response</th>
+                <th>Resolution Notes</th>
+              </tr>
+            </thead>
+
+            <tbody>
+              {complaints.length ? (
+                complaints.map((c) => (
+                  <tr key={c.id}>
+
+                    <td>
+                      <strong>SC-{c.id}</strong>
+                    </td>
+
+                    <td>
+                      <strong>{c.title}</strong>
+                      <div
+                        style={{
+                          fontSize: '.8rem',
+                          color: 'var(--muted)',
+                          overflowWrap: 'anywhere'
+                        }}
+                      >
+                        {c.description}
+                      </div>
+                    </td>
+
+                    <td>
+                      <span className="badge badge-info">
+                        {c.category}
+                      </span>
+                    </td>
+
+                    <td>
+                      <span
+                        className={`badge ${
+                          ['Critical', 'High'].includes(c.priority)
+                            ? 'badge-danger'
+                            : 'badge-warning'
+                        }`}
+                      >
+                        {c.priority}
+                      </span>
+                    </td>
+
+                    <td>
+                      <span
+                        className={`badge ${statusClass(c.status)}`}
+                      >
+                        {c.status}
+                      </span>
+                    </td>
+
+                    <td>
+                      {c.submitted_at
+                        ? new Date(c.submitted_at)
+                            .toLocaleDateString('en-IN')
+                        : '-'}
+                    </td>
+
+                    <td>
+                      {c.admin_response || 'Awaiting response'}
+                    </td>
+
+                    <td>
+                      {c.resolution_notes || '-'}
+                    </td>
+
+                  </tr>
+                ))
+              ) : (
+                <tr>
+                  <td
+                    colSpan="8"
+                    style={{
+                      textAlign: 'center',
+                      padding: '24px'
+                    }}
+                  >
+                    No complaints submitted yet.
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  );
+}
 function StaffRoster() {
   const [roster, setRoster] = useState([]);
   const [filter, setFilter] = useState('All');
@@ -3069,7 +4311,7 @@ function AppShell() {
     <Route path="/admin/staff-salaries" element={admin(<AdminStaffSalaries />)} />
     <Route path="/admin/salaries" element={admin(<AdminSalaries />)} />
     <Route path="/admin/complaints" element={admin(<AdminComplaints />)} />
-    <Route path="/admin/feedback" element={admin(<AdminFeedback />)} />
+    <Route path="/admin/staff-complaints" element={admin(<AdminStaffComplaints />)} />    <Route path="/admin/feedback" element={admin(<AdminFeedback />)} />
     <Route path="/admin/reports" element={admin(<AdminReports />)} />
     <Route path="/admin/profile" element={admin(<ProfilePage role="Admin" />)} />
     <Route path="/admin/history" element={admin(<HistoryPage role="Admin" />)} />
@@ -3093,6 +4335,7 @@ function AppShell() {
     <Route path="/staff/salary" element={staff(<StaffSalary />)} />
     <Route path="/staff/notifications" element={staff(<StaffNotifications />)} />
     <Route path="/staff/complaints" element={staff(<StaffComplaints />)} />
+    <Route path="/staff/my-complaints" element={staff(<StaffMyComplaints />)} />
     <Route path="/staff/roster" element={staff(<StaffRoster />)} />
     <Route path="/staff/directory" element={staff(<StaffDirectory />)} />
     <Route path="/staff/profile" element={staff(<StaffProfile />)} />

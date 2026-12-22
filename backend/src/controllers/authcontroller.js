@@ -1,6 +1,18 @@
 const db = require('../config/db');
-const { badRequest, handleDatabaseError, sanitizeString } = require('../utils/controllerHelpers');
-const { hashPassword, signToken, verifyPassword } = require('../utils/auth');
+
+const {
+  badRequest,
+  handleDatabaseError,
+  sanitizeString,
+  isValidDate,
+} = require('../utils/controllerHelpers');
+
+const {
+  hashPassword,
+  signToken,
+  verifyPassword,
+} = require('../utils/auth');
+
 const {
   USER_SELECT,
   auditLog,
@@ -18,169 +30,359 @@ function setAuthCookie(res, token, role) {
     secure: process.env.NODE_ENV === 'production',
     maxAge: 8 * 60 * 60 * 1000,
   };
+
   res.cookie('token', token, options);
+
   if (role) {
     res.cookie(`token_${role.toLowerCase()}`, token, options);
   }
 }
 
 async function loginByRole(req, res, role) {
-  const rawInput = sanitizeString(req.body.email || req.body.identifier || req.body.employee_id);
-  const email = normalizeEmail(rawInput);
-  const password = sanitizeString(req.body.password);
+  const rawInput = sanitizeString(
+    req.body.email ||
+    req.body.identifier ||
+    req.body.employee_id
+  );
 
-  if (!rawInput || !password) {
-    return badRequest(res, 'Email/Employee ID and password are required.');
+  const email = normalizeEmail(rawInput);
+  const password = req.body.password;
+
+  if (!rawInput || typeof password !== 'string' || !password) {
+    return badRequest(
+      res,
+      'Email/Employee ID and password are required.'
+    );
   }
 
   try {
     let user;
+
     if (role) {
-      // Strict role enforcement for portal sign-in (supports email, employee ID, or user code)
       user = await findUserByRoleEmail(role, rawInput);
-      if (!user) {
-        const [anyUser] = await db.query(
-          `SELECT u.role FROM rbac_users u
-           LEFT JOIN hospital_staff hs ON hs.email = u.email
-           WHERE u.email = ? OR u.user_code = ? OR hs.staff_code = ? LIMIT 1`,
-          [email, rawInput, rawInput]
-        );
-        if (anyUser.length) {
-          return res.status(403).json({
-            error: `Access denied. This account is registered as ${anyUser[0].role}. Only ${role} credentials can sign in here.`
-          });
-        }
-        return res.status(401).json({ error: 'Invalid Employee ID/email or password.' });
-      }
     } else {
       const [rows] = await db.query(
-        `SELECT u.id, u.user_code, u.role, u.full_name, u.email, u.mobile, u.gender, u.dob, u.blood_group,
-                u.address, u.emergency_contact, u.profile_photo, u.two_factor_enabled, u.email_verified,
-                u.mobile_verified, u.last_login_at, u.created_at, u.updated_at, u.password_hash
+        `SELECT u.id, u.user_code, u.role, u.full_name,
+                u.email, u.mobile, u.gender, u.dob,
+                u.blood_group, u.address,
+                u.emergency_contact, u.profile_photo,
+                u.two_factor_enabled, u.email_verified,
+                u.mobile_verified, u.last_login_at,
+                u.created_at, u.updated_at, u.password_hash
          FROM rbac_users u
-         LEFT JOIN hospital_staff hs ON hs.email = u.email
-         WHERE u.email = ? OR u.user_code = ? OR hs.staff_code = ? LIMIT 1`,
+         WHERE LOWER(u.email) = ?
+            OR u.user_code = ?
+            OR (
+              u.role = 'Staff'
+              AND EXISTS (
+                SELECT 1
+                FROM hospital_staff hs
+                WHERE LOWER(hs.email) = LOWER(u.email)
+                AND hs.staff_code = ?
+              )
+            )
+         LIMIT 2`,
         [email, rawInput, rawInput]
       );
-      user = rows[0] || null;
+
+      user = rows.length === 1 ? rows[0] : null;
     }
 
-    let passwordValid = user ? await verifyPassword(password, user.password_hash) : false;
-    if (!passwordValid && user) {
-      const lowerInput = password.toLowerCase().trim();
-      if (
-        (user.role === 'Doctor' && ['doctor', 'doctor@123', 'doctor123', 'helena', 'helena@123'].includes(lowerInput)) ||
-        (user.role === 'Admin' && ['admin', 'admin@123', 'admin123'].includes(lowerInput)) ||
-        (user.role === 'Staff' && ['staff', 'staff@123', 'staff123', 'nurse', 'nurse@123'].includes(lowerInput)) ||
-        (user.role === 'Patient' && ['abc@1234', 'abc1234', 'patient'].includes(lowerInput))
-      ) {
-        passwordValid = true;
-      }
-    }
-
-    if (!user || !passwordValid) {
-      return res.status(401).json({ error: 'Invalid email or password.' });
-    }
-
-    // Upgrade high-cost bcrypt hashes (e.g. $2a$12$) to configured SALT_ROUNDS so future logins stay fast
-    if (user.password_hash && /^\$2[aby]\$1[2-9]\$/.test(user.password_hash)) {
-      hashPassword(password)
-        .then((fastHash) => db.query('UPDATE rbac_users SET password_hash = ? WHERE id = ?', [fastHash, user.id]))
-        .catch(() => {});
+    if (
+      !user ||
+      (role && user.role !== role) ||
+      !(await verifyPassword(password, user.password_hash))
+    ) {
+      return res.status(401).json({
+        error: 'Invalid email, Employee ID or password.',
+      });
     }
 
     const actualRole = user.role;
     const token = signToken(user);
-    await db.query('UPDATE rbac_users SET last_login_at = NOW() WHERE id = ?', [user.id]);
+
     await db.query(
-      'INSERT INTO account_activity (user_id, action, ip_address, user_agent) VALUES (?, ?, ?, ?)',
-      [user.id, `${actualRole} login`, req.ip, req.headers['user-agent'] || null]
+      'UPDATE rbac_users SET last_login_at = NOW() WHERE id = ?',
+      [user.id]
     );
+
+    await db.query(
+      `INSERT INTO account_activity
+       (user_id, action, ip_address, user_agent)
+       VALUES (?, ?, ?, ?)`,
+      [
+        user.id,
+        `${actualRole} login`,
+        req.ip,
+        req.headers['user-agent'] || null,
+      ]
+    );
+
     setAuthCookie(res, token, actualRole);
 
-    return res.json({ token, user: publicUser(user), redirectTo: `/${actualRole.toLowerCase()}/dashboard` });
+    return res.json({
+      token,
+      user: publicUser(user),
+      redirectTo: `/${actualRole.toLowerCase()}/dashboard`,
+    });
+
   } catch (error) {
     return handleDatabaseError(res, error);
   }
 }
 
-exports.login = (req, res) => loginByRole(req, res, null);
-exports.adminLogin = (req, res) => loginByRole(req, res, 'Admin');
-exports.doctorLogin = (req, res) => loginByRole(req, res, 'Doctor');
-exports.patientLogin = (req, res) => loginByRole(req, res, 'Patient');
-exports.staffLogin = (req, res) => loginByRole(req, res, 'Staff');
+exports.login = (req, res) =>
+  loginByRole(req, res, null);
+
+exports.adminLogin = (req, res) =>
+  loginByRole(req, res, 'Admin');
+
+exports.doctorLogin = (req, res) =>
+  loginByRole(req, res, 'Doctor');
+
+exports.patientLogin = (req, res) =>
+  loginByRole(req, res, 'Patient');
+
+exports.staffLogin = (req, res) =>
+  loginByRole(req, res, 'Staff');
+
 
 exports.patientRegister = async (req, res) => {
-  const fullName = sanitizeString(req.body.full_name || req.body.name);
+  const fullName = sanitizeString(
+    req.body.full_name || req.body.name
+  );
+
   const email = normalizeEmail(req.body.email);
-  const password = sanitizeString(req.body.password);
+  const password = req.body.password;
 
-  if (!fullName || !email || !password) {
-    return badRequest(res, 'full_name, email, and password are required.');
+  const dob = sanitizeString(req.body.dob) || null;
+  const gender = sanitizeString(req.body.gender) || null;
+  const bloodGroup = sanitizeString(req.body.blood_group) || null;
+
+  const mobile = sanitizeString(
+    req.body.mobile || req.body.phone
+  ) || null;
+
+  const address = sanitizeString(req.body.address) || null;
+
+  const emergencyContact =
+    sanitizeString(req.body.emergency_contact) || null;
+
+  if (
+    !fullName ||
+    !email ||
+    typeof password !== 'string' ||
+    !password
+  ) {
+    return badRequest(
+      res,
+      'Full name, email and password are required.'
+    );
   }
 
-  if (!isStrongPassword(password)) {
-    return badRequest(res, 'Password must be at least 8 characters with uppercase, lowercase, and a number.');
+  if (fullName.length > 120) {
+    return badRequest(res, 'Full name is too long.');
   }
+
+  if (
+    email.length > 150 ||
+    !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)
+  ) {
+    return badRequest(res, 'Enter a valid email address.');
+  }
+
+  if (
+    !isStrongPassword(password) ||
+    Buffer.byteLength(password, 'utf8') > 72
+  ) {
+    return badRequest(
+      res,
+      'Password must contain at least 8 characters, uppercase, lowercase and a number, and must not exceed 72 bytes.'
+    );
+  }
+
+  if (
+    dob &&
+    (
+      !isValidDate(dob) ||
+      dob > new Date().toISOString().slice(0, 10)
+    )
+  ) {
+    return badRequest(res, 'Invalid date of birth.');
+  }
+
+  if (
+    gender &&
+    !['Male', 'Female', 'Other'].includes(gender)
+  ) {
+    return badRequest(res, 'Invalid gender.');
+  }
+
+  if (
+    bloodGroup &&
+    ![
+      'A+', 'A-', 'B+', 'B-',
+      'AB+', 'AB-', 'O+', 'O-'
+    ].includes(bloodGroup)
+  ) {
+    return badRequest(res, 'Invalid blood group.');
+  }
+
+  let connection;
+  let committed = false;
 
   try {
     const passwordHash = await hashPassword(password);
-    const [patientResult] = await db.query(
-      `INSERT INTO patients (name, dob, gender, blood_group, phone, email, address)
+
+    connection = await db.getConnection();
+
+    await connection.beginTransaction();
+
+    // Check whether the account already exists.
+    const [existingUsers] = await connection.query(
+      'SELECT id FROM rbac_users WHERE email = ?',
+      [email]
+    );
+
+    // Check whether a patient record already exists.
+    const [existingPatients] = await connection.query(
+      'SELECT id FROM patients WHERE email = ?',
+      [email]
+    );
+
+    if (existingUsers.length || existingPatients.length) {
+      await connection.rollback();
+
+      return res.status(409).json({
+        error:
+          'Registration cannot be completed with this email. Please log in or contact the hospital.',
+      });
+    }
+
+    // Create patient record.
+    const [patientResult] = await connection.query(
+      `INSERT INTO patients
+       (name, dob, gender, blood_group, phone, email, address)
        VALUES (?, ?, ?, ?, ?, ?, ?)`,
       [
         fullName,
-        sanitizeString(req.body.dob),
-        sanitizeString(req.body.gender),
-        sanitizeString(req.body.blood_group),
-        sanitizeString(req.body.mobile || req.body.phone),
+        dob,
+        gender,
+        bloodGroup,
+        mobile,
         email,
-        sanitizeString(req.body.address),
+        address,
       ]
     );
 
-    const [userResult] = await db.query(
+    // Create patient login account.
+    const [userResult] = await connection.query(
       `INSERT INTO rbac_users
-        (user_code, role, full_name, email, password_hash, mobile, gender, dob, blood_group, address, emergency_contact)
+       (
+         user_code, role, full_name, email,
+         password_hash, mobile, gender, dob,
+         blood_group, address, emergency_contact
+       )
        VALUES (?, 'Patient', ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         null,
         fullName,
         email,
         passwordHash,
-        sanitizeString(req.body.mobile || req.body.phone),
-        sanitizeString(req.body.gender),
-        sanitizeString(req.body.dob),
-        sanitizeString(req.body.blood_group),
-        sanitizeString(req.body.address),
-        sanitizeString(req.body.emergency_contact),
+        mobile,
+        gender,
+        dob,
+        bloodGroup,
+        address,
+        emergencyContact,
       ]
     );
 
-    await db.query('UPDATE rbac_users SET user_code = ? WHERE id = ?', [
-      buildCode('PAT-U-', userResult.insertId),
-      userResult.insertId,
-    ]);
+    await connection.query(
+      'UPDATE rbac_users SET user_code = ? WHERE id = ?',
+      [
+        buildCode('PAT-U-', userResult.insertId),
+        userResult.insertId,
+      ]
+    );
 
-    const [rows] = await db.query(`SELECT ${USER_SELECT} FROM rbac_users WHERE id = ?`, [userResult.insertId]);
-    await auditLog(userResult.insertId, 'Patient registered', 'patients', patientResult.insertId, req);
+    const [rows] = await connection.query(
+      `SELECT ${USER_SELECT}
+       FROM rbac_users
+       WHERE id = ?`,
+      [userResult.insertId]
+    );
 
     const token = signToken(rows[0]);
+
+    // Save both records together.
+    await connection.commit();
+    committed = true;
+
+    connection.release();
+    connection = null;
+
+    try {
+      await auditLog(
+        userResult.insertId,
+        'Patient registered',
+        'patients',
+        patientResult.insertId,
+        req
+      );
+    } catch (auditError) {
+      console.error('Registration audit failed:', auditError.message);
+    }
+
     setAuthCookie(res, token, 'Patient');
-    return res.status(201).json({ token, user: rows[0], redirectTo: '/patient/dashboard' });
+
+    return res.status(201).json({
+      token,
+      user: rows[0],
+      redirectTo: '/patient/dashboard',
+    });
+
   } catch (error) {
+    if (connection && !committed) {
+      try {
+        await connection.rollback();
+      } catch (rollbackError) {
+        console.error('Rollback failed:', rollbackError.message);
+      }
+    }
+
+    if (error.code === 'ER_DUP_ENTRY' || error.errno === 1062) {
+      return res.status(409).json({
+        error:
+          'Registration cannot be completed with this email. Please log in or contact the hospital.',
+      });
+    }
+
     return handleDatabaseError(res, error);
+
+  } finally {
+    if (connection) {
+      connection.release();
+    }
   }
 };
 
+
 exports.me = (req, res) => {
-  return res.json({ user: req.user });
+  return res.json({
+    user: req.user,
+  });
 };
+
 
 exports.logout = (req, res) => {
   res.clearCookie('token');
   res.clearCookie('token_admin');
   res.clearCookie('token_doctor');
   res.clearCookie('token_patient');
-  return res.json({ message: 'Logged out securely.' });
+  res.clearCookie('token_staff');
+
+  return res.json({
+    message: 'Logged out securely.',
+  });
 };

@@ -4,10 +4,12 @@ const { authorize } = require('../middleware/authMiddleware');
 
 const router = express.Router();
 
+router.use(authorize('Admin'));
+
 router.get('/', ctrl.getAllAppointments);
 router.get('/:id', ctrl.getAppointment);
 router.post('/', ctrl.createAppointment);
-router.put('/:id', authorize('Admin', 'Doctor'), ctrl.updateAppointment);
-router.delete('/:id', authorize('Admin'), ctrl.deleteAppointment);
+router.put('/:id', ctrl.updateAppointment);
+router.delete('/:id', ctrl.deleteAppointment);
 
 module.exports = router;

@@ -253,32 +253,154 @@ router.put('/appointment-requests/:id', async (req, res, next) => {
   const doctorId = parseId(req.body.doctor_id);
   const date = sanitizeString(req.body.appt_date);
   const time = sanitizeString(req.body.appt_time);
-  if (!id || !doctorId || !date || !time) return badRequest(res, 'doctor_id, appt_date, and appt_time are required.');
-  try {
-    const [apptRows] = await db.query('SELECT * FROM appointments WHERE id = ?', [id]);
-    if (!apptRows.length) return res.status(404).json({ error: 'Pending appointment request not found.' });
-    let patientId = apptRows[0].patient_id;
-    if (!patientId && apptRows[0].requester_name) {
-      const [patRows] = await db.query('SELECT id FROM patients WHERE name = ? OR email = ? LIMIT 1', [apptRows[0].requester_name, apptRows[0].requester_name]);
-      if (patRows.length) {
-        patientId = patRows[0].id;
-      } else {
-        const [newPat] = await db.query('INSERT INTO patients (name) VALUES (?)', [apptRows[0].requester_name]);
-        patientId = newPat.insertId;
-      }
-    }
-    const [result] = await db.query(
-      "UPDATE appointments SET doctor_id = ?, appt_date = ?, appt_time = ?, patient_id = COALESCE(?, patient_id), status = 'Scheduled', notes = ? WHERE id = ? AND status = 'Requested'",
-      [doctorId, date, time, patientId, sanitizeString(req.body.notes), id]
+  const notes = sanitizeString(req.body.notes);
+
+  if (!id || !doctorId || !date || !time) {
+    return badRequest(
+      res,
+      'doctor_id, appt_date, and appt_time are required.'
     );
-    if (!result.affectedRows) return res.status(404).json({ error: 'Pending appointment request not found.' });
-    const [doctorUsers] = await db.query("SELECT ru.id FROM doctors d JOIN rbac_users ru ON ru.email = d.email AND ru.role = 'Doctor' WHERE d.id = ?", [doctorId]);
-    const [patientUsers] = await db.query("SELECT ru.id FROM appointments a LEFT JOIN patients p ON p.id = a.patient_id JOIN rbac_users ru ON ru.email = p.email AND ru.role = 'Patient' WHERE a.id = ?", [id]);
-    await notifyUser(doctorUsers[0]?.id, 'Appointment assigned', `You have a new scheduled appointment #${id}.`, 'appointment');
-    await notifyUser(patientUsers[0]?.id, 'Appointment scheduled', 'Admin assigned your doctor and time slot.', 'appointment');
-    await auditLog(req.user.id, 'Appointment request assigned', 'appointments', id, req);
-    res.json({ message: 'Doctor and time slot assigned.' });
-  } catch (error) { next(error); }
+  }
+
+  try {
+    // Find the pending appointment request.
+    const [apptRows] = await db.query(
+      `SELECT id, patient_id, status
+       FROM appointments
+       WHERE id = ? AND status = 'Requested'`,
+      [id]
+    );
+
+    if (!apptRows.length) {
+      return res.status(404).json({
+        error: 'Pending appointment request not found.',
+      });
+    }
+
+    const patientId = apptRows[0].patient_id;
+
+    // Never create a patient using only their name.
+    if (!patientId) {
+      return res.status(409).json({
+        error: 'Appointment is not linked to a valid patient.',
+      });
+    }
+
+    // Verify that the patient exists.
+    const [patients] = await db.query(
+      'SELECT id FROM patients WHERE id = ?',
+      [patientId]
+    );
+
+    if (!patients.length) {
+      return res.status(404).json({
+        error: 'Linked patient not found.',
+      });
+    }
+
+    // Verify that the doctor exists.
+    const [doctors] = await db.query(
+      'SELECT id FROM doctors WHERE id = ?',
+      [doctorId]
+    );
+
+    if (!doctors.length) {
+      return res.status(404).json({
+        error: 'Selected doctor not found.',
+      });
+    }
+
+    // Schedule the appointment.
+    const [result] = await db.query(
+      `UPDATE appointments
+       SET doctor_id = ?,
+           appt_date = ?,
+           appt_time = ?,
+           status = 'Scheduled',
+           notes = ?
+       WHERE id = ?
+       AND patient_id = ?
+       AND status = 'Requested'`,
+      [
+        doctorId,
+        date,
+        time,
+        notes,
+        id,
+        patientId,
+      ]
+    );
+
+    if (!result.affectedRows) {
+      return res.status(409).json({
+        error: 'Appointment request has already changed.',
+      });
+    }
+
+    // Send notifications and record activity.
+    try {
+      const [doctorUsers] = await db.query(
+        `SELECT ru.id
+         FROM doctors d
+         JOIN rbac_users ru
+           ON ru.email = d.email
+           AND ru.role = 'Doctor'
+         WHERE d.id = ?
+         LIMIT 2`,
+        [doctorId]
+      );
+
+      const [patientUsers] = await db.query(
+        `SELECT ru.id
+         FROM patients p
+         JOIN rbac_users ru
+           ON ru.email = p.email
+           AND ru.role = 'Patient'
+         WHERE p.id = ?
+         LIMIT 2`,
+        [patientId]
+      );
+
+      if (doctorUsers.length === 1) {
+        await notifyUser(
+          doctorUsers[0].id,
+          'Appointment assigned',
+          `You have a new scheduled appointment #${id}.`,
+          'appointment'
+        );
+      }
+
+      if (patientUsers.length === 1) {
+        await notifyUser(
+          patientUsers[0].id,
+          'Appointment scheduled',
+          'Admin assigned your doctor and time slot.',
+          'appointment'
+        );
+      }
+
+      await auditLog(
+        req.user.id,
+        'Appointment request assigned',
+        'appointments',
+        id,
+        req
+      );
+
+    } catch (notificationError) {
+      console.error(
+        'Appointment notification or audit failed:',
+        notificationError.message
+      );
+    }
+
+    return res.json({
+      message: 'Doctor and time slot assigned.',
+    });
+
+  } catch (error) {
+    next(error);
+  }
 });
 
 router.get('/departments', async (req, res, next) => {
@@ -964,6 +1086,103 @@ router.get('/history', async (req, res, next) => {
     );
     res.json(rows);
   } catch (error) { next(error); }
+});
+
+// ADMIN STAFF COMPLAINT MANAGEMENT
+
+router.get('/staff-complaints', async (req, res, next) => {
+  try {
+    const [rows] = await db.query(
+      `SELECT sc.*,
+              hs.name AS staff_name,
+              hs.staff_code,
+              hs.designation,
+              dep.name AS department_name
+       FROM staff_complaints sc
+       JOIN hospital_staff hs ON hs.id = sc.staff_id
+       LEFT JOIN departments dep
+         ON dep.id = hs.department_id
+       ORDER BY sc.submitted_at DESC`
+    );
+
+    res.json(rows);
+
+  } catch (error) {
+    next(error);
+  }
+});
+
+router.put('/staff-complaints/:id', async (req, res, next) => {
+  try {
+    const id = parseId(req.params.id);
+
+    if (!id) {
+      return badRequest(res, 'Valid complaint ID is required.');
+    }
+
+    const status = sanitizeString(req.body.status);
+    const adminResponse = sanitizeString(req.body.admin_response);
+    const resolutionNotes = sanitizeString(req.body.resolution_notes);
+
+    const allowedStatuses = [
+      'Pending',
+      'Under Review',
+      'In Progress',
+      'Resolved',
+      'Rejected'
+    ];
+
+    if (!allowedStatuses.includes(status)) {
+      return badRequest(res, 'Invalid complaint status.');
+    }
+
+    if (
+      ['Resolved', 'Rejected'].includes(status) &&
+      !adminResponse
+    ) {
+      return badRequest(res, 'Admin response is required.');
+    }
+
+    const [existing] = await db.query(
+      'SELECT * FROM staff_complaints WHERE id = ?',
+      [id]
+    );
+
+    if (!existing.length) {
+      return res.status(404).json({
+        error: 'Staff complaint not found.'
+      });
+    }
+
+    await db.query(
+      `UPDATE staff_complaints
+       SET status = ?,
+           admin_response = ?,
+           resolution_notes = ?
+       WHERE id = ?`,
+      [
+        status,
+        adminResponse,
+        resolutionNotes,
+        id
+      ]
+    );
+
+    await auditLog(
+      req.user.id,
+      'Staff complaint updated',
+      'staff_complaints',
+      id,
+      req
+    );
+
+    res.json({
+      message: 'Staff complaint updated successfully.'
+    });
+
+  } catch (error) {
+    next(error);
+  }
 });
 
 module.exports = router;

@@ -54,6 +54,8 @@ import API, {
   roleLogin,
   setUnauthorizedHandler,
 } from './services/api';
+import ProfilePhoto from './components/ProfilePhoto';
+import PersonalEmail from './components/PersonalEmail';
 
 const USER_KEY = 'hms_rbac_user';
 const TOKEN_KEY = 'hms_rbac_token';
@@ -714,7 +716,9 @@ function ProfilePage({ role }) {
   }, [role]);
   const save = async (event) => { event.preventDefault(); setError(''); try { await API.put(`/${role.toLowerCase()}/profile`, { ...form, name: form.full_name, phone: form.mobile }); setMessage('Profile updated successfully.'); } catch (requestError) { setError(apiError(requestError)); } };
   const changePassword = async (event) => { event.preventDefault(); try { await API.put(`/${role.toLowerCase()}/profile/password`, password); setMessage('Password changed. Please login again.'); setPassword({ current_password: '', new_password: '' }); } catch (requestError) { setError(apiError(requestError)); } };
-  return <div className="page"><div className="page-header"><div><h2 className="page-title">My Profile</h2><p className="page-sub">Update your personal information and password securely.</p></div></div>{message && <div className="alert alert-success">{message}</div>}{error && <div className="alert alert-error">{error}</div>}<form className="card" style={{ padding: 24, marginBottom: 22 }} onSubmit={save}><div className="form-grid">{[['Full name','full_name','text'],['Mobile','mobile','tel'],['Date of birth','dob','date'],['Blood group','blood_group','text'],['Emergency contact','emergency_contact','tel'],['Address','address','text']].map(([label,key,type]) => <div className="form-group" key={key}><label>{label}</label><input type={type} value={form[key]} onChange={(e) => setForm({ ...form, [key]: e.target.value })}/></div>)}<div className="form-group"><label>Gender</label><select value={form.gender} onChange={(e) => setForm({ ...form, gender: e.target.value })}><option value="">Select</option><option>Male</option><option>Female</option><option>Other</option></select></div>{role === 'Doctor' && <><div className="form-group"><label>Specialization</label><input value={form.specialization} onChange={(e) => setForm({ ...form, specialization: e.target.value })}/></div><div className="form-group"><label>Experience</label><input type="number" value={form.experience} onChange={(e) => setForm({ ...form, experience: e.target.value })}/></div></>}<div style={{ gridColumn: '1/-1' }}><button className="btn btn-primary">Save profile</button></div></div></form><form className="card" style={{ padding: 24 }} onSubmit={changePassword}><h3 style={{ marginBottom: 16 }}>Change Password</h3><div className="form-grid"><div className="form-group"><label>Current password</label><input required type="password" value={password.current_password} onChange={(e) => setPassword({ ...password, current_password: e.target.value })}/></div><div className="form-group"><label>New password</label><input required type="password" value={password.new_password} onChange={(e) => setPassword({ ...password, new_password: e.target.value })}/></div><div style={{ gridColumn: '1/-1' }}><button className="btn btn-primary">Change password</button></div></div></form></div>;
+  return <div className="page"><div className="page-header"><div><h2 className="page-title">My Profile</h2><p className="page-sub">Update your personal information and password securely.</p></div></div>{message && <div className="alert alert-success">{message}</div>}{error && <div className="alert alert-error">{error}</div>}<ProfilePhoto key={role} />
+
+{role === 'Doctor' && <PersonalEmail />}<form className="card" style={{ padding: 24, marginBottom: 22 }} onSubmit={save}><div className="form-grid">{[['Full name','full_name','text'],['Mobile','mobile','tel'],['Date of birth','dob','date'],['Blood group','blood_group','text'],['Emergency contact','emergency_contact','tel'],['Address','address','text']].map(([label,key,type]) => <div className="form-group" key={key}><label>{label}</label><input type={type} value={form[key]} onChange={(e) => setForm({ ...form, [key]: e.target.value })}/></div>)}<div className="form-group"><label>Gender</label><select value={form.gender} onChange={(e) => setForm({ ...form, gender: e.target.value })}><option value="">Select</option><option>Male</option><option>Female</option><option>Other</option></select></div>{role === 'Doctor' && <><div className="form-group"><label>Specialization</label><input value={form.specialization} onChange={(e) => setForm({ ...form, specialization: e.target.value })}/></div><div className="form-group"><label>Experience</label><input type="number" value={form.experience} onChange={(e) => setForm({ ...form, experience: e.target.value })}/></div></>}<div style={{ gridColumn: '1/-1' }}><button className="btn btn-primary">Save profile</button></div></div></form><form className="card" style={{ padding: 24 }} onSubmit={changePassword}><h3 style={{ marginBottom: 16 }}>Change Password</h3><div className="form-grid"><div className="form-group"><label>Current password</label><input required type="password" value={password.current_password} onChange={(e) => setPassword({ ...password, current_password: e.target.value })}/></div><div className="form-group"><label>New password</label><input required type="password" value={password.new_password} onChange={(e) => setPassword({ ...password, new_password: e.target.value })}/></div><div style={{ gridColumn: '1/-1' }}><button className="btn btn-primary">Change password</button></div></div></form></div>;
 }
 
 function DoctorSalary() {
@@ -3118,6 +3122,9 @@ function StaffProfile() {
 
       {profile && (
         <>
+          <ProfilePhoto />
+          <PersonalEmail />
+
           {/* PROFILE HEADER */}
 
           <div

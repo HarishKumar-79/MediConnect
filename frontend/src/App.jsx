@@ -434,10 +434,508 @@ function DashboardPage({ role }) {
 }
 
 function ResourceTable({ title, load }) {
-  const [rows, setRows] = useState([]); const [error, setError] = useState('');
-  usePolling(() => load().then((r) => setRows(Array.isArray(r.data) ? r.data : [])).catch((e) => setError(apiError(e))));
-  const fields = rows[0] ? Object.keys(rows[0]).slice(0, 8) : [];
-  return <div className="page"><div className="page-header"><div><h2 className="page-title">{title}</h2><p className="page-sub">Secure {title.toLowerCase()} records.</p></div></div>{error && <div className="alert alert-error">{error}</div>}<div className="card" style={{ padding: 20 }}><div className="table-wrapper"><table><thead><tr>{fields.map((field) => <th key={field}>{field.replaceAll('_', ' ')}</th>)}</tr></thead><tbody>{rows.length ? rows.map((row, index) => <tr key={row.id || index}>{fields.map((field) => <td key={field}>{String(row[field] ?? '-')}</td>)}</tr>) : <tr><td colSpan={Math.max(fields.length, 1)} style={{ padding: 24, textAlign: 'center' }}>No records available.</td></tr>}</tbody></table></div></div></div>;
+  const [rows, setRows] = useState([]);
+  const [error, setError] = useState('');
+  const [loading, setLoading] = useState(true);
+  const [search, setSearch] = useState('');
+  const [sortOrder, setSortOrder] = useState('newest');
+  const [pageSize, setPageSize] = useState(10);
+  const [currentPage, setCurrentPage] = useState(1);
+  const [showAll, setShowAll] = useState(false);
+
+  const loadRef = React.useRef(load);
+  loadRef.current = load;
+
+  useEffect(() => {
+    let active = true;
+    let pending = false;
+
+    const fetchRecords = async () => {
+      if (pending) return;
+      pending = true;
+
+      try {
+        const response = await loadRef.current();
+
+        if (active) {
+          setRows(
+            Array.isArray(response.data)
+              ? response.data
+              : []
+          );
+          setError('');
+        }
+      } catch (e) {
+        if (active) {
+          setError(apiError(e));
+        }
+      } finally {
+        pending = false;
+
+        if (active) {
+          setLoading(false);
+        }
+      }
+    };
+
+    setRows([]);
+    setLoading(true);
+    setCurrentPage(1);
+    setSearch('');
+    setShowAll(false);
+
+    fetchRecords();
+
+    const timer = setInterval(fetchRecords, 5000);
+
+    return () => {
+      active = false;
+      clearInterval(timer);
+    };
+  }, [title]);
+
+  const fields = rows[0]
+    ? Object.keys(rows[0]).slice(0, 8)
+    : [];
+
+  const getDate = (row) => {
+    const value =
+      row.created_at ||
+      row.updated_at ||
+      row.appt_date ||
+      row.payment_date ||
+      row.date;
+
+    const timestamp = Date.parse(value || '');
+
+    return Number.isFinite(timestamp)
+      ? timestamp
+      : 0;
+  };
+
+  const sortedRows = [...rows].sort((a, b) => {
+    const difference =
+      getDate(b) - getDate(a) ||
+      (Number(b.id) || 0) - (Number(a.id) || 0);
+
+    return sortOrder === 'newest'
+      ? difference
+      : -difference;
+  });
+
+  const filteredRows = sortedRows.filter((row) =>
+    !search.trim() ||
+    fields.some((field) =>
+      String(row[field] ?? '')
+        .toLowerCase()
+        .includes(search.trim().toLowerCase())
+    )
+  );
+
+  const totalRecords = filteredRows.length;
+
+  const totalPages = Math.max(
+    1,
+    Math.ceil(totalRecords / pageSize)
+  );
+
+  const activePage = Math.min(
+    currentPage,
+    totalPages
+  );
+
+  const startIndex = (activePage - 1) * pageSize;
+
+  const endIndex = Math.min(
+    startIndex + pageSize,
+    totalRecords
+  );
+
+  const visibleRows = showAll
+    ? filteredRows
+    : filteredRows.slice(startIndex, endIndex);
+
+  const firstRecord = totalRecords === 0
+    ? 0
+    : showAll
+      ? 1
+      : startIndex + 1;
+
+  const lastRecord = showAll
+    ? totalRecords
+    : endIndex;
+
+  const resetPage = () => {
+    setCurrentPage(1);
+    setShowAll(false);
+  };
+
+  const changePage = (page) => {
+    setCurrentPage(
+      Math.max(1, Math.min(page, totalPages))
+    );
+  };
+
+  const firstPageButton = Math.max(
+    1,
+    Math.min(activePage - 2, totalPages - 4)
+  );
+
+  const pageNumbers = Array.from(
+    { length: Math.min(5, totalPages) },
+    (_, index) => firstPageButton + index
+  );
+
+  return (
+    <div className="page">
+
+      {/* PAGE HEADER */}
+
+      <div className="page-header">
+        <div>
+          <h2 className="page-title">{title}</h2>
+
+          <p className="page-sub">
+            View, search and manage your recent records.
+          </p>
+        </div>
+      </div>
+
+      {error && (
+        <div className="alert alert-error">
+          {error}
+        </div>
+      )}
+
+      <div className="card" style={{ padding: 20 }}>
+
+        {/* FILTERS */}
+
+        <div
+          style={{
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            flexWrap: 'wrap',
+            gap: 16,
+            marginBottom: 22
+          }}
+        >
+
+          <div>
+            <h3>Recent Records</h3>
+
+            <p style={{ color: 'var(--muted)' }}>
+              Browse your available history
+            </p>
+          </div>
+
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              flexWrap: 'wrap',
+              gap: 12
+            }}
+          >
+
+            {/* SEARCH BOX */}
+
+            <input
+              type="search"
+              aria-label="Search records"
+              placeholder="Search records..."
+              value={search}
+              onChange={(e) => {
+                setSearch(e.target.value);
+                resetPage();
+              }}
+              style={{
+                width: 240,
+                maxWidth: '100%'
+              }}
+            />
+
+            {/* SORT ORDER */}
+
+            <select
+              aria-label="Sort records"
+              value={sortOrder}
+              onChange={(e) => {
+                setSortOrder(e.target.value);
+                resetPage();
+              }}
+              style={{ width: 180 }}
+            >
+              <option value="newest">
+                Newest to Oldest
+              </option>
+
+              <option value="oldest">
+                Oldest to Newest
+              </option>
+            </select>
+
+            {/* RECORDS PER PAGE */}
+
+            <select
+              aria-label="Records per page"
+              value={pageSize}
+              onChange={(e) => {
+                setPageSize(Number(e.target.value));
+                resetPage();
+              }}
+              style={{ width: 125 }}
+            >
+              {[5, 10, 25, 50, 100].map((size) => (
+                <option key={size} value={size}>
+                  {size} Records
+                </option>
+              ))}
+            </select>
+
+          </div>
+
+        </div>
+
+        {/* HISTORY TABLE */}
+
+        <div className="table-wrapper">
+
+          <table>
+
+            <thead>
+              <tr>
+                {fields.map((field) => (
+                  <th
+                    key={field}
+                    style={{
+                      textTransform: 'capitalize'
+                    }}
+                  >
+                    {field.replaceAll('_', ' ')}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+
+            <tbody>
+
+              {loading ? (
+
+                <tr>
+                  <td
+                    colSpan={Math.max(fields.length, 1)}
+                    style={{
+                      padding: 30,
+                      textAlign: 'center'
+                    }}
+                  >
+                    Loading records...
+                  </td>
+                </tr>
+
+              ) : visibleRows.length > 0 ? (
+
+                visibleRows.map((row, index) => (
+                  <tr key={`${row.id ?? 'row'}-${index}`}>
+
+                    {fields.map((field) => (
+                      <td key={field}>
+                        {String(row[field] ?? '-')}
+                      </td>
+                    ))}
+
+                  </tr>
+                ))
+
+              ) : (
+
+                <tr>
+                  <td
+                    colSpan={Math.max(fields.length, 1)}
+                    style={{
+                      padding: 30,
+                      textAlign: 'center'
+                    }}
+                  >
+                    {error
+                      ? 'Unable to load records.'
+                      : search.trim()
+                        ? 'No matching records found.'
+                        : 'No records available.'}
+                  </td>
+                </tr>
+
+              )}
+
+            </tbody>
+
+          </table>
+
+        </div>
+
+        {/* RECORD COUNT AND PAGINATION */}
+
+        <div
+          style={{
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            flexWrap: 'wrap',
+            gap: 15,
+            marginTop: 22,
+            paddingTop: 18,
+            borderTop: '1px solid #e2e8f0'
+          }}
+        >
+
+          {/* RECORD COUNT */}
+
+          <div style={{ color: 'var(--muted)' }}>
+
+            Showing <strong>{firstRecord}</strong> to{' '}
+            <strong>{lastRecord}</strong> of{' '}
+            <strong>{totalRecords}</strong> records
+
+            {search.trim() && (
+              <span>
+                {' '}(filtered from {rows.length} records)
+              </span>
+            )}
+
+          </div>
+
+          {/* PAGINATION BUTTONS */}
+
+          {!showAll && (
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                flexWrap: 'wrap',
+                gap: 6
+              }}
+            >
+
+              <button
+                type="button"
+                className="btn btn-outline btn-sm"
+                disabled={activePage === 1}
+                onClick={() => changePage(1)}
+              >
+                First
+              </button>
+
+              <button
+                type="button"
+                className="btn btn-outline btn-sm"
+                disabled={activePage === 1}
+                onClick={() =>
+                  changePage(activePage - 1)
+                }
+              >
+                Previous
+              </button>
+
+              {pageNumbers.map((page) => (
+                <button
+                  type="button"
+                  key={page}
+                  aria-current={
+                    activePage === page
+                      ? 'page'
+                      : undefined
+                  }
+                  className={
+                    activePage === page
+                      ? 'btn btn-primary btn-sm'
+                      : 'btn btn-outline btn-sm'
+                  }
+                  onClick={() => changePage(page)}
+                >
+                  {page}
+                </button>
+              ))}
+
+              <button
+                type="button"
+                className="btn btn-outline btn-sm"
+                disabled={activePage >= totalPages}
+                onClick={() =>
+                  changePage(activePage + 1)
+                }
+              >
+                Next
+              </button>
+
+              <button
+                type="button"
+                className="btn btn-outline btn-sm"
+                disabled={activePage >= totalPages}
+                onClick={() => changePage(totalPages)}
+              >
+                Last
+              </button>
+
+            </div>
+          )}
+
+        </div>
+
+        {/* SHOW MORE AND SHOW LESS */}
+
+        <div
+          style={{
+            display: 'flex',
+            justifyContent: 'center',
+            gap: 12,
+            marginTop: 20
+          }}
+        >
+
+          <button
+            type="button"
+            className="btn btn-outline"
+            disabled={!showAll}
+            onClick={() => {
+              setShowAll(false);
+              setCurrentPage(1);
+            }}
+          >
+            Show Less
+          </button>
+
+          <button
+            type="button"
+            className="btn btn-primary"
+            disabled={
+              showAll || totalRecords <= pageSize
+            }
+            onClick={() => setShowAll(true)}
+          >
+            Show More
+          </button>
+
+        </div>
+
+        {!showAll && (
+          <p
+            style={{
+              textAlign: 'center',
+              marginTop: 12,
+              color: 'var(--muted)',
+              fontSize: '0.85rem'
+            }}
+          >
+            Page {activePage} of {totalPages}
+          </p>
+        )}
+
+      </div>
+
+    </div>
+  );
 }
 
 function HistoryPage({ role }) {
@@ -705,12 +1203,14 @@ function AdminRequests() {
 }
 
 function ProfilePage({ role }) {
+  const [email, setEmail] = useState('');
   const [form, setForm] = useState({ full_name: '', mobile: '', gender: '', dob: '', blood_group: '', address: '', emergency_contact: '', specialization: '', experience: '' });
   const [password, setPassword] = useState({ current_password: '', new_password: '' });
   const [message, setMessage] = useState(''); const [error, setError] = useState('');
   useEffect(() => {
     API.get(`/${role.toLowerCase()}/profile`).then(({ data }) => {
       const account = data.account || data; const record = data.doctor || data.patient || data.staff || {};
+      setEmail(account.email || '');
       setForm({ full_name: account.full_name || record.name || '', mobile: account.mobile || record.phone || '', gender: account.gender || record.gender || '', dob: String(account.dob || record.dob || '').slice(0, 10), blood_group: account.blood_group || record.blood_group || '', address: account.address || record.address || '', emergency_contact: account.emergency_contact || '', specialization: record.specialization || '', experience: record.experience || '' });
     }).catch((requestError) => setError(apiError(requestError)));
   }, [role]);
@@ -718,7 +1218,23 @@ function ProfilePage({ role }) {
   const changePassword = async (event) => { event.preventDefault(); try { await API.put(`/${role.toLowerCase()}/profile/password`, password); setMessage('Password changed. Please login again.'); setPassword({ current_password: '', new_password: '' }); } catch (requestError) { setError(apiError(requestError)); } };
   return <div className="page"><div className="page-header"><div><h2 className="page-title">My Profile</h2><p className="page-sub">Update your personal information and password securely.</p></div></div>{message && <div className="alert alert-success">{message}</div>}{error && <div className="alert alert-error">{error}</div>}<ProfilePhoto key={role} />
 
-{role === 'Doctor' && <PersonalEmail />}<form className="card" style={{ padding: 24, marginBottom: 22 }} onSubmit={save}><div className="form-grid">{[['Full name','full_name','text'],['Mobile','mobile','tel'],['Date of birth','dob','date'],['Blood group','blood_group','text'],['Emergency contact','emergency_contact','tel'],['Address','address','text']].map(([label,key,type]) => <div className="form-group" key={key}><label>{label}</label><input type={type} value={form[key]} onChange={(e) => setForm({ ...form, [key]: e.target.value })}/></div>)}<div className="form-group"><label>Gender</label><select value={form.gender} onChange={(e) => setForm({ ...form, gender: e.target.value })}><option value="">Select</option><option>Male</option><option>Female</option><option>Other</option></select></div>{role === 'Doctor' && <><div className="form-group"><label>Specialization</label><input value={form.specialization} onChange={(e) => setForm({ ...form, specialization: e.target.value })}/></div><div className="form-group"><label>Experience</label><input type="number" value={form.experience} onChange={(e) => setForm({ ...form, experience: e.target.value })}/></div></>}<div style={{ gridColumn: '1/-1' }}><button className="btn btn-primary">Save profile</button></div></div></form><form className="card" style={{ padding: 24 }} onSubmit={changePassword}><h3 style={{ marginBottom: 16 }}>Change Password</h3><div className="form-grid"><div className="form-group"><label>Current password</label><input required type="password" value={password.current_password} onChange={(e) => setPassword({ ...password, current_password: e.target.value })}/></div><div className="form-group"><label>New password</label><input required type="password" value={password.new_password} onChange={(e) => setPassword({ ...password, new_password: e.target.value })}/></div><div style={{ gridColumn: '1/-1' }}><button className="btn btn-primary">Change password</button></div></div></form></div>;
+{role === 'Doctor' && <PersonalEmail />}
+
+{role === 'Patient' && (
+  <div
+    className="card"
+    style={{ padding: 24, marginBottom: 22 }}
+  >
+    <div className="form-group">
+      <label>Email Address</label>
+      <input
+        type="email"
+        value={email}
+        readOnly
+      />
+    </div>
+  </div>
+)}<form className="card" style={{ padding: 24, marginBottom: 22 }} onSubmit={save}><div className="form-grid">{[['Full name','full_name','text'],['Mobile','mobile','tel'],['Date of birth','dob','date'],['Blood group','blood_group','text'],['Emergency contact','emergency_contact','tel'],['Address','address','text']].map(([label,key,type]) => <div className="form-group" key={key}><label>{label}</label><input type={type} value={form[key]} onChange={(e) => setForm({ ...form, [key]: e.target.value })}/></div>)}<div className="form-group"><label>Gender</label><select value={form.gender} onChange={(e) => setForm({ ...form, gender: e.target.value })}><option value="">Select</option><option>Male</option><option>Female</option><option>Other</option></select></div>{role === 'Doctor' && <><div className="form-group"><label>Specialization</label><input value={form.specialization} onChange={(e) => setForm({ ...form, specialization: e.target.value })}/></div><div className="form-group"><label>Experience</label><input type="number" value={form.experience} onChange={(e) => setForm({ ...form, experience: e.target.value })}/></div></>}<div style={{ gridColumn: '1/-1' }}><button className="btn btn-primary">Save profile</button></div></div></form><form className="card" style={{ padding: 24 }} onSubmit={changePassword}><h3 style={{ marginBottom: 16 }}>Change Password</h3><div className="form-grid"><div className="form-group"><label>Current password</label><input required type="password" value={password.current_password} onChange={(e) => setPassword({ ...password, current_password: e.target.value })}/></div><div className="form-group"><label>New password</label><input required type="password" value={password.new_password} onChange={(e) => setPassword({ ...password, new_password: e.target.value })}/></div><div style={{ gridColumn: '1/-1' }}><button className="btn btn-primary">Change password</button></div></div></form></div>;
 }
 
 function DoctorSalary() {
